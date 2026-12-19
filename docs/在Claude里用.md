@@ -17,7 +17,7 @@ claude
 
 ## Claude 桌面版 / 网页版
 
-1. 把 `skills/henji-tiku` 文件夹压缩成 zip（zip 里第一层是 `henji-tiku/` 文件夹）。
+1. 在本仓库的 Releases 页面下载 `henji-tiku-skill.zip`（或自己把 `skills/henji-tiku` 文件夹压缩成 zip，zip 里第一层是 `henji-tiku/` 文件夹）。
 2. 设置 → Capabilities（功能）→ Skills → 上传。需要打开代码执行。
 3. 网页版的代码在云端沙箱里运行，读不到你电脑上的文件夹：每次会话把题库文件夹打包上传，结束时让它把更新后的文件打包给你下载。长期用建议 Claude Code 或桌面版连接本地文件夹。
 
