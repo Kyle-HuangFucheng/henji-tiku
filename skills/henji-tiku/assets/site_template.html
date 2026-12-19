@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>刷题网页</title>
+<style>
+:root{--paper:#faf7f0;--ink:#2b2a27;--mute:#8a857a;--line:#e5dfd2;--accent:#e2674a;--ok:#3f8f5a;--mid:#d39b2a;--bad:#c8463a;--card:#fffdf8}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.7 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+header{position:sticky;top:0;z-index:5;background:rgba(250,247,240,.95);backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}
+.wrap{max-width:820px;margin:0 auto;padding:0 16px}
+.top{display:flex;align-items:baseline;gap:12px;padding:14px 0 6px}
+h1{font:600 22px/1.2 "Songti SC","STSong","SimSun",serif;margin:0;letter-spacing:1px}
+.date{color:var(--mute);font-size:13px}
+.spacer{flex:1}
+.btn{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:5px 12px;font-size:14px;cursor:pointer}
+.btn:hover{border-color:var(--ink)}
+.btn.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+.btn.small{padding:2px 9px;font-size:13px}
+.badge{display:inline-block;min-width:18px;padding:0 6px;border-radius:9px;background:var(--accent);color:#fff;font-size:12px;line-height:18px;text-align:center;margin-left:4px}
+.row{display:flex;gap:6px;flex-wrap:wrap;padding:6px 0 10px}
+.chip{border:1px solid var(--line);background:var(--card);border-radius:16px;padding:2px 12px;font-size:14px;cursor:pointer;color:var(--ink)}
+.chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.tabs{display:flex;gap:18px;font-size:15px}
+.tab{padding:6px 0 8px;cursor:pointer;color:var(--mute);border-bottom:2px solid transparent}
+.tab.on{color:var(--ink);border-color:var(--accent);font-weight:600}
+main{padding:14px 0 80px}
+.tools{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.tools input,.tools select{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:5px 10px;font-size:14px;color:var(--ink)}
+.tools input{flex:1;min-width:160px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px;box-shadow:0 1px 0 rgba(0,0,0,.03)}
+.meta{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;color:var(--mute);font-size:12.5px;margin-bottom:6px}
+.qid{font-family:ui-monospace,Menlo,monospace;color:var(--ink)}
+.kp{background:#f1ece1;border-radius:4px;padding:0 6px}
+.why{border-left:3px solid var(--accent);background:#fdf0eb;padding:4px 10px;border-radius:0 6px 6px 0;font-size:13.5px;margin:4px 0 10px}
+.stem{white-space:normal}
+.fig img{max-width:100%;max-height:320px;margin:8px 0;border-radius:4px}
+.opts{display:grid;gap:6px;margin:10px 0 4px}
+.opt{text-align:left;border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 12px;font-size:15px;cursor:pointer;color:var(--ink);line-height:1.6}
+.opt.sel{border-color:var(--ink);background:#f3efe6}
+.opt.right{border-color:var(--ok);background:#ecf6ef}
+.opt.wrong{border-color:var(--bad);background:#fbecea}
+.acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.res{font-weight:600}
+.res.对{color:var(--ok)}.res.半对{color:var(--mid)}.res.错{color:var(--bad)}
+.ans{margin-top:10px;border-top:1px dashed var(--line);padding-top:10px;font-size:14.5px}
+.trace{color:#7a5b2e;background:#fbf4e4;border-radius:6px;padding:4px 10px;font-size:13.5px;margin-top:8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
+.kpbox{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--card);cursor:pointer;font-size:13.5px}
+.kpbox b{font-family:ui-monospace,Menlo,monospace;font-weight:600;margin-right:4px}
+.st{display:inline-block;font-size:12px;border-radius:4px;padding:0 6px;color:#fff;margin-right:4px}
+.st.会{background:var(--ok)}.st.不稳{background:var(--mid)}.st.不会{background:var(--bad)}.st.未测{background:#b9b2a3}
+.sum{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:12px;font-size:14px}
+.empty{color:var(--mute);text-align:center;padding:40px 0}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);max-width:560px;width:92%}
+dialog textarea{width:100%;height:220px;font:13px/1.5 ui-monospace,Menlo,monospace;border:1px solid var(--line);border-radius:8px;padding:8px}
+.foot{color:var(--mute);font-size:12px;text-align:center;padding:20px 0}
+@media (max-width:520px){h1{font-size:19px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.date{display:none}.tabs{gap:14px}.card{padding:12px}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <div class="top"><h1 id="title">我的题库</h1><span class="date" id="date"></span><span class="spacer"></span>
+    <button class="btn" id="exportBtn">导出作答<span class="badge" id="cnt" hidden>0</span></button></div>
+  <div class="row" id="subjects"></div>
+  <div class="tabs" id="tabs"></div>
+</div></header>
+<main class="wrap" id="main"></main>
+<div class="foot">痕迹重构 · 个人题库。作答先存在这台设备的浏览器里，点“导出作答”发给 AI 才会记进掌握度。</div>
+<dialog id="dlg">
+  <h3 style="margin:4px 0 8px">导出作答</h3>
+  <p style="margin:0 0 8px;font-size:14px;color:#8a857a">复制下面的文字，发给豆包/Claude 并说“记录这些作答”。记好后点“清空已导出”。</p>
+  <textarea id="logText" readonly></textarea>
+  <div class="acts"><button class="btn primary" id="copyBtn">复制</button><button class="btn" id="clearBtn">清空已导出</button><span class="spacer"></span><button class="btn" id="closeBtn">关闭</button></div>
+</dialog>
+<script>
+const DATA = /*__DATA__*/null;
+const D = DATA || {date:"",subjects:[],names:{},questions:[],rec:{},mastery:{},errors:[],title:"我的题库"};
+const KEY = "henji-log:" + D.title;
+const byId = Object.fromEntries(D.questions.map(q => [q.id, q]));
+let state = {subj: D.subjects.find(s => D.questions.some(q => q.s === s)) || D.subjects[0] || "", tab: "rec", kp: "", kw: "", filter: ""};
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const txt = s => esc(s).replace(/\n/g, "<br>");
+function getLog(){ try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch(e){ return []; } }
+function setLog(l){ localStorage.setItem(KEY, JSON.stringify(l)); badge(); }
+function badge(){ const n = getLog().length; const b = $("#cnt"); b.textContent = n; b.hidden = !n; }
+function lastResult(id){ const l = getLog().filter(x => x.id === id); return l.length ? l[l.length-1].r : (byId[id] && byId[id].last) || ""; }
+function now(){ const d = new Date(), p = n => String(n).padStart(2,"0"); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; }
+
+function renderMath(el){
+  if (window.renderMathInElement) renderMathInElement(el, {delimiters:[{left:"$$",right:"$$",display:true},{left:"$",right:"$",display:false}], throwOnError:false});
+}
+function loadKatex(){
+  const bases = ["https://cdn.bootcdn.net/ajax/libs/KaTeX/0.16.9/", "https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/", "https://unpkg.com/katex@0.16.9/dist/"];
+  const tryBase = i => {
+    if (i >= bases.length) return;
+    const b = bases[i], css = document.createElement("link");
+    css.rel = "stylesheet"; css.href = b + "katex.min.css"; document.head.appendChild(css);
+    const s = document.createElement("script"); s.src = b + "katex.min.js";
+    s.onload = () => { const a = document.createElement("script"); a.src = b + "contrib/auto-render.min.js"; a.onload = () => renderMath(document.body); a.onerror = () => tryBase(i+1); document.head.appendChild(a); };
+    s.onerror = () => tryBase(i+1);
+    document.head.appendChild(s);
+  };
+  if (/\$/.test(JSON.stringify(D.questions.slice(0,400)))) tryBase(0);
+}
+
+function header(){
+  document.title = D.title; $("#title").textContent = D.title; $("#date").textContent = D.date ? "数据生成于 " + D.date : "";
+  $("#subjects").innerHTML = D.subjects.map(s => `<span class="chip ${s===state.subj?"on":""}" data-s="${esc(s)}">${esc(s)}</span>`).join("");
+  const tabs = [["rec","今日推荐"],["all","全部题目"],["wrong","错题本"],["map","掌握度"]];
+  $("#tabs").innerHTML = tabs.map(([k,v]) => `<span class="tab ${k===state.tab?"on":""}" data-t="${k}">${v}</span>`).join("");
+}
+
+function card(q, why){
+  const multi = q.al.length > 1 || /多选/.test(q.t);
+  const choice = Object.keys(q.opt).length >= 2 && q.al;
+  const last = lastResult(q.id);
+  const kps = q.kp.map(k => `<span class="kp">${esc(k)} ${esc(D.names[k]||"")}</span>`).join("");
+  const opts = Object.entries(q.opt).map(([k,v]) => `<button class="opt" data-k="${k}">${k}. ${txt(v)}</button>`).join("");
+  return `<div class="card" data-id="${esc(q.id)}" data-multi="${multi?1:0}" data-choice="${choice?1:0}">
+    <div class="meta"><span class="qid">${esc(q.id)}</span>${q.t?`<span>${esc(q.t)}</span>`:""}${q.src?`<span>${esc(q.src)}</span>`:""}${last?`<span class="res ${last}">上次：${last}</span>`:""}</div>
+    <div class="meta">${kps}</div>
+    ${why?`<div class="why">${esc(why)}</div>`:""}
+    <div class="stem">${txt(q.stem)}</div>
+    ${q.fig.length?`<div class="fig">${q.fig.map(f=>`<img src="${esc(f)}" loading="lazy">`).join("")}</div>`:""}
+    ${opts?`<div class="opts">${opts}</div>`:""}
+    <div class="acts">${choice?`<button class="btn primary" data-a="submit">提交</button>`:`<button class="btn primary" data-a="reveal">看答案</button>`}
+      ${multi&&choice?`<span style="font-size:12px;color:var(--mute)">多选</span>`:""}</div>
+    <div class="after"></div></div>`;
+}
+
+function afterHtml(q, auto){
+  const errs = D.errors.map(e => `<option>${esc(e)}</option>`).join("");
+  return `<div class="ans">${auto?`<div class="res ${auto}">判定：${auto}</div>`:""}
+    <div><b>答案：</b>${txt(q.ans||"（缺）")}</div>${q.exp?`<div><b>解析：</b>${txt(q.exp)}</div>`:""}
+    ${q.trace?`<div class="trace">当时的痕迹：${txt(q.trace)}</div>`:""}
+    <div class="acts">${auto?"":`<span>自评：</span><button class="btn small" data-r="对">对</button><button class="btn small" data-r="半对">半对</button><button class="btn small" data-r="错">错</button>`}
+      <select data-e><option value="">错因（可选）</option>${errs}</select>
+      ${auto&&auto!=="对"?`<button class="btn small" data-a="save" data-res="${auto}">记下</button>`:""}<span class="saved" style="font-size:13px;color:var(--ok)"></span></div></div>`;
+}
+
+function list(qs, whyOf){
+  if (!qs.length) return `<div class="empty">这里还没有题。</div>`;
+  return qs.slice(0, 300).map(q => card(q, whyOf ? whyOf(q.id) : "")).join("") + (qs.length > 300 ? `<div class="empty">只显示前 300 题，用上面的筛选缩小范围。</div>` : "");
+}
+
+function main(){
+  header();
+  const m = $("#main"), subjQ = D.questions.filter(q => q.s === state.subj);
+  if (state.tab === "rec"){
+    const rec = D.rec[state.subj] || [], why = Object.fromEntries(rec);
+    const qs = rec.map(([id]) => byId[id]).filter(Boolean);
+    m.innerHTML = `<div class="sum">按掌握度挑出的 ${qs.length} 道题（生成网页时计算；做完导出给 AI，下次重新生成会更新）。</div>` + list(qs, id => why[id]);
+  } else if (state.tab === "all"){
+    const kpOpts = [...new Set(subjQ.flatMap(q => q.kp))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+    let qs = subjQ.filter(q => (!state.kp || q.kp.includes(state.kp)) && (!state.kw || (q.stem + q.id + q.src).includes(state.kw)));
+    if (state.filter === "todo") qs = qs.filter(q => !lastResult(q.id));
+    m.innerHTML = `<div class="tools"><input id="kw" placeholder="搜题干 / 题号 / 来源" value="${esc(state.kw)}">
+      <select id="kpSel"><option value="">全部知识点</option>${kpOpts.map(k=>`<option value="${esc(k)}" ${k===state.kp?"selected":""}>${esc(k)} ${esc(D.names[k]||"")}</option>`).join("")}</select>
+      <select id="fSel"><option value="">全部</option><option value="todo" ${state.filter==="todo"?"selected":""}>没做过</option></select></div>
+      <div class="sum">${qs.length} 题</div>` + list(qs);
+  } else if (state.tab === "wrong"){
+    const qs = subjQ.filter(q => ["错","半对"].includes(lastResult(q.id)));
+    m.innerHTML = `<div class="sum">最近一次做错或半对的题，共 ${qs.length} 道。</div>` + list(qs);
+  } else {
+    const rows = D.mastery[state.subj] || [], c = {会:0,不稳:0,不会:0,未测:0};
+    rows.forEach(r => c[r.st]++);
+    m.innerHTML = `<div class="sum">${Object.entries(c).map(([k,v])=>`<span><span class="st ${k}">${k}</span>${v}</span>`).join("")}<span>今天该复习 ${rows.filter(r=>r.due).length} 个</span></div>
+      <div class="grid">${rows.map(r=>`<div class="kpbox" data-kp="${esc(r.kp)}"><span class="st ${r.st}">${r.st}</span><b>${esc(r.kp)}</b>${esc(r.name)}<div style="color:var(--mute);font-size:12px">作答 ${r.n} 次 · 题库 ${r.q} 题${r.due?" · <span style='color:var(--accent)'>今天复习</span>":""}</div></div>`).join("") || `<div class="empty">还没有掌握度数据。</div>`}</div>`;
+  }
+  renderMath(m);
+}
+
+function save(cardEl, r){
+  const id = cardEl.dataset.id, e = cardEl.querySelector("[data-e]").value;
+  const l = getLog(); l.push({t: now(), id, r, e}); setLog(l);
+  cardEl.querySelector(".saved").textContent = `已记下：${r}${e?" / "+e:""}`;
+}
+
+document.addEventListener("click", ev => {
+  const t = ev.target.closest("[data-s],[data-t],.opt,[data-a],[data-r],.kpbox");
+  if (!t) return;
+  if (t.dataset.s){ state.subj = t.dataset.s; state.kp = ""; return main(); }
+  if (t.dataset.t){ state.tab = t.dataset.t; return main(); }
+  if (t.classList.contains("kpbox")){ state.tab = "all"; state.kp = t.dataset.kp; state.kw = ""; return main(); }
+  const c = t.closest(".card"); if (!c) return;
+  const q = byId[c.dataset.id];
+  if (t.classList.contains("opt")){
+    if (c.dataset.done) return;
+    if (c.dataset.multi !== "1") c.querySelectorAll(".opt").forEach(o => o.classList.remove("sel"));
+    t.classList.toggle("sel"); return;
+  }
+  if (t.dataset.a === "submit"){
+    if (c.dataset.done) return;
+    const pick = [...c.querySelectorAll(".opt.sel")].map(o => o.dataset.k).sort().join("");
+    if (!pick) return alert("先选一个选项");
+    const ans = q.al, r = pick === ans ? "对" : (pick.length && [...pick].every(k => ans.includes(k)) ? "半对" : "错");
+    c.querySelectorAll(".opt").forEach(o => { if (ans.includes(o.dataset.k)) o.classList.add("right"); else if (o.classList.contains("sel")) o.classList.add("wrong"); });
+    c.dataset.done = 1; t.disabled = true;
+    c.querySelector(".after").innerHTML = afterHtml(q, r); renderMath(c);
+    if (r === "对") save(c, r);
+    return;
+  }
+  if (t.dataset.a === "save"){ return save(c, t.dataset.res); }
+  if (t.dataset.a === "reveal"){ t.disabled = true; c.querySelector(".after").innerHTML = afterHtml(q, ""); renderMath(c); return; }
+  if (t.dataset.r){ return save(c, t.dataset.r); }
+});
+document.addEventListener("input", ev => {
+  if (ev.target.id === "kw"){ state.kw = ev.target.value.trim(); clearTimeout(window._kw); window._kw = setTimeout(() => { main(); const k = $("#kw"); k.focus(); k.setSelectionRange(k.value.length, k.value.length); }, 300); }
+});
+document.addEventListener("change", ev => {
+  if (ev.target.id === "kpSel"){ state.kp = ev.target.value; main(); }
+  if (ev.target.id === "fSel"){ state.filter = ev.target.value; main(); }
+});
+$("#exportBtn").onclick = () => {
+  const l = getLog();
+  $("#logText").value = l.length ? l.map(x => ["作答", x.t, x.id, x.r, x.e || "", ""].join("|")).join("\n") : "还没有新的作答。";
+  $("#dlg").showModal();
+};
+$("#copyBtn").onclick = () => { const ta = $("#logText"); ta.select(); (navigator.clipboard ? navigator.clipboard.writeText(ta.value) : Promise.reject()).catch(() => document.execCommand("copy")); $("#copyBtn").textContent = "已复制"; setTimeout(() => $("#copyBtn").textContent = "复制", 1500); };
+$("#clearBtn").onclick = () => { if (confirm("确认 AI 已经记好了？清空后这台设备上的这些作答就没了。")){ setLog([]); $("#dlg").close(); main(); } };
+$("#closeBtn").onclick = () => $("#dlg").close();
+badge(); main(); loadKatex();
+</script>
+</body>
+</html>

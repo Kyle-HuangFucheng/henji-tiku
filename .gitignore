@@ -1,0 +1,9 @@
+# 系统文件
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+# 别把自己的题库提交到公开仓库：如果你 fork 了这个仓库并在里面建题库，下面这些会被忽略
+/我的题库/
+/my-tiku/
+dist/
