@@ -4,7 +4,8 @@
 题库是人能直接读写的 Markdown，作答记录是 CSV，AI 和人都能改。这个脚本只做需要算准的事：
 查格式、找原题、记作答、算掌握度、排复习、推题、出练习卷和刷题网页。
 
-    python3 tiku.py init 我的题库 --subjects 物理,地理      # 建一个题库文件夹
+    python3 tiku.py packs                                   # 自带哪些学科的知识点树和第一版题库
+    python3 tiku.py init 我的题库 --subjects 数学,物理 --grade 高一   # 建题库文件夹（自动带第一版题库）
     python3 tiku.py check                                   # 检查题目格式
     python3 tiku.py find "一辆汽车以 10 m/s 的速度"          # 照片上读到的题干 → 找原题
     python3 tiku.py record WL-0003 错 --error 审题错误       # 记一次作答
@@ -435,39 +436,131 @@ def recommend(prj, subj, n=10, mode="日常", chapter=""):
 
 
 # ---------------------------------------------------------------- commands
+def stage_of(grade):
+    g = grade or ""
+    if re.search(r"初|七年级|八年级|九年级", g):
+        return "初中"
+    if re.search(r"小学|[一二三四五六]年级", g):
+        return "小学"
+    return "高中"
+
+
+def bundled(stage="高中"):
+    """技能自带的知识点树和第一版题库：{学科: {"kp": 路径, "starter": 路径或 None, "n": 题数}}"""
+    out = {}
+    for path in sorted(glob.glob(os.path.join(ASSETS, "kp", stage + "*.json"))):
+        name = os.path.splitext(os.path.basename(path))[0]
+        subj = re.sub(r"^" + stage, "", name).split("-")[0]
+        st = os.path.join(ASSETS, "starter", stage + subj + ".md")
+        n = 0
+        if os.path.exists(st):
+            with open(st, encoding="utf-8") as f:
+                n = sum(1 for ln in f if HEAD_RE.match(ln))
+        out[subj] = {"kp": path, "name": name, "starter": st if n else None, "n": n}
+    return out
+
+
+def renumber(text, pre, start):
+    """把第一版题库的题号（如 WL-0001）顺延到 start 开始，文中引用（“材料同 WL-0003”）一起改。"""
+    olds = []
+    for m in re.finditer(r"^##\s*\[(" + re.escape(pre) + r"-\d+)\]", text, re.M):
+        if m.group(1) not in olds:
+            olds.append(m.group(1))
+    mp = {o: "{}-{:04d}".format(pre, start + i) for i, o in enumerate(olds)}
+    if all(k == v for k, v in mp.items()):
+        return text, len(olds)
+    return re.sub(re.escape(pre) + r"-\d{4}\b", lambda m: mp.get(m.group(0), m.group(0)), text), len(olds)
+
+
+def add_subject(root, cfg, s, starter=True):
+    """给题库加一个学科：复制知识点树、第一版题库（题号接在已有题后面），返回说明文字。"""
+    stage = stage_of(cfg.get("学生", {}).get("年级", ""))
+    pack = bundled(stage).get(s)
+    notes = []
+    if s not in cfg.setdefault("学科", []):
+        cfg["学科"].append(s)
+    kp_dst = os.path.join(root, "知识点", s + ".json")
+    if os.path.exists(kp_dst):
+        notes.append("知识点树已存在，没动")
+    elif pack:
+        shutil.copy(pack["kp"], kp_dst)
+        notes.append("知识点树 ← " + pack["name"])
+        tb, ver = cfg.get("学生", {}).get("教材", ""), pack["name"].split("-", 1)[-1]
+
+        def key(x):
+            x = re.sub(r"[版AB\s]", "", x)
+            return "人教" if re.search(r"人教|统编|部编", x) else x
+        if tb and "新高考" not in ver and key(ver) not in key(tb):
+            notes.append("注意：你的教材是「{}」，这棵树按「{}」整理，章节顺序可能不同，可以让 AI 按你的目录调整".format(tb, ver))
+    else:
+        notes.append("没有现成的{}{}知识点树，要按教材目录新建（见 references/kp.md）".format(stage, s))
+    md = os.path.join(root, "题库", s + ".md")
+    if not os.path.exists(md):
+        with open(md, "w", encoding="utf-8") as f:
+            f.write("# {}题库\n\n> 每道题以“## [题号]”开头，字段见技能里的 references/format.md。可以直接手改。\n".format(s))
+    if starter and pack and pack["starter"]:
+        with open(md, encoding="utf-8") as f:
+            cur = f.read()
+        if "痕迹重构第一版题库" in cur:
+            notes.append("第一版题库已经导入过")
+        else:
+            pre = PREFIX.get(s) or "Q"
+            nums = [int(x) for x in re.findall(r"^##\s*\[" + re.escape(pre) + r"-(\d+)\]", cur, re.M)]
+            with open(pack["starter"], encoding="utf-8") as f:
+                body = f.read()
+            body = re.sub(r"\A#[^\n]*\n", "", body).strip()      # 去掉第一版题库自己的标题
+            body, n = renumber(body, pre, max(nums) + 1 if nums else 1)
+            with open(md, "a", encoding="utf-8") as f:
+                f.write("\n\n" + body + "\n")
+            notes.append("第一版题库 {} 题".format(n))
+    elif starter and stage == "高中":
+        notes.append("这一科还没有第一版题库，拍自己的作业和练习册来建")
+    return "；".join(notes)
+
+
 def cmd_init(a):
     root = os.path.abspath(a.folder)
     if os.path.exists(os.path.join(root, "tiku.json")):
-        print("{} 已经是题库文件夹了，没有改动。".format(root))
+        print("{} 已经是题库文件夹了，没有改动。要加学科用：add 学科名".format(root))
         return
     subjects = [s.strip() for s in re.split(r"[,，、\s]+", a.subjects or "") if s.strip()]
     for d in ("题库", "知识点", "图", "记录", "原始资料", "输出"):
         os.makedirs(os.path.join(root, d), exist_ok=True)
-    cfg = {"学生": {"年级": a.grade or "", "教材": a.textbook or "", "目标": ""}, "学科": subjects, "已学": {},
+    cfg = {"学生": {"年级": a.grade or "", "教材": a.textbook or "", "目标": ""}, "学科": [], "已学": {},
            "说明": "已学：{学科: [章编号或知识点编号]}，不写就按题库里出现过的知识点推题。学生信息不要写真名、学校、学号。"}
-    with open(os.path.join(root, "tiku.json"), "w", encoding="utf-8") as f:
-        json.dump(cfg, f, ensure_ascii=False, indent=2)
-    kp_dir = os.path.join(ASSETS, "kp")
-    copied = []
-    for s in subjects:
-        cands = sorted(glob.glob(os.path.join(kp_dir, "*{}*.json".format(s))))
-        if cands:
-            shutil.copy(cands[0], os.path.join(root, "知识点", s + ".json"))
-            copied.append("{} ← {}".format(s, os.path.basename(cands[0])))
-        md = os.path.join(root, "题库", s + ".md")
-        if not os.path.exists(md):
-            with open(md, "w", encoding="utf-8") as f:
-                f.write("# {}题库\n\n> 每道题以“## [题号]”开头，字段见技能里的 references/format.md。可以直接手改。\n".format(s))
     with open(os.path.join(root, "记录", "作答.csv"), "w", encoding="utf-8-sig", newline="") as f:
         csv.writer(f).writerow(LOG_HEAD)
     with open(os.path.join(root, "说明.md"), "w", encoding="utf-8") as f:
         f.write(README_PROJECT)
+    lines = [s + "：" + add_subject(root, cfg, s, not a.no_starter) for s in subjects]
+    with open(os.path.join(root, "tiku.json"), "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
     print("已建好题库文件夹：{}".format(root))
-    print("学科：{}".format("、".join(subjects) or "（还没填，之后在 tiku.json 里加）"))
-    print("知识点树：{}".format("；".join(copied) or "没有现成的，要按教材目录新建（见 references/kp.md）"))
-    missing = [s for s in subjects if not any(s in c for c in copied)]
-    if missing:
-        print("这些学科需要新建知识点树：{}".format("、".join(missing)))
+    print("\n".join(lines) or "还没选学科，之后用：add 学科名")
+
+
+def cmd_add(a):
+    prj = Project(find_root(a.dir))
+    for s in [x.strip() for x in re.split(r"[,，、\s]+", a.subjects) if x.strip()]:
+        print(s + "：" + add_subject(prj.root, prj.cfg, s, not a.no_starter))
+    prj.save_cfg()
+
+
+def cmd_packs(a):
+    stage = stage_of(a.grade or "")
+    b = bundled(stage)
+    if not b:
+        print("{}没有自带的知识点树和题库：按教材目录新建知识点树（references/kp.md），题目靠拍作业、练习册来建。".format(stage))
+        return
+    print("{}自带：".format(stage))
+    for s, v in sorted(b.items(), key=lambda x: list(PREFIX).index(x[0]) if x[0] in PREFIX else 99):
+        with open(v["kp"], encoding="utf-8") as f:
+            t = json.load(f)
+        pts = sum(len(c.get("children", [])) for c in t.get("tree", []))
+        print("- {}：知识点树 {}（{} 章 {} 点），第一版题库 {} 题".format(s, v["name"], len(t.get("tree", [])), pts, v["n"]))
+    others = [s for s in ("语文", "数学", "英语", "物理", "化学", "生物", "政治", "历史", "地理") if s not in b]
+    if others:
+        print("没有自带的：{}（按教材目录新建知识点树）".format("、".join(others)))
 
 
 README_PROJECT = """# 我的题库
@@ -662,6 +755,11 @@ def cmd_progress(a):
     if bad:
         raise Fail("这些编号不在 {} 的知识点树上：{}".format(a.subject, bad))
     cur = set(conf.get(a.subject, []))
+    if a.action == "upto":      # 学到第几章：树上从第一章到这一章全部算学过（树按教材顺序排）
+        chs = [ch["id"] for ch in b["trees"].get(a.subject, {}).get("tree", [])]
+        if len(a.ids) != 1 or a.ids[0] not in chs:
+            raise Fail("upto 后面写一个章编号，如 progress 物理 upto K5（用 kp {} 查）".format(a.subject))
+        a.ids, a.action = chs[:chs.index(a.ids[0]) + 1], "set"
     cur = set(a.ids) if a.action == "set" else cur | set(a.ids) if a.action == "add" else cur - set(a.ids)
     conf[a.subject] = sorted(cur, key=lambda x: [int(n) if n.isdigit() else n for n in re.findall(r"\d+|\D+", x)])
     prj.save_cfg()
@@ -894,6 +992,9 @@ def cmd_site(a):
     data = site_data(prj, a.embed)
     blob = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     out = tpl.replace("/*__DATA__*/null", blob)
+    css = (prj.cfg.get("网页样式") or "").replace("</", "")
+    if css:     # tiku.json 里的“网页样式”：自定义 CSS，改配色、字体（见 references/webpage.md）
+        out = out.replace("</head>", "<style>\n{}\n</style>\n</head>".format(css), 1)
     name = a.out or "刷题网页.html"
     path = write_out(prj, name, out)
     print("已生成：{}（{} 题{}）".format(path, len(data["questions"]), "，图片已内嵌" if a.embed else ""))
@@ -955,7 +1056,17 @@ def main(argv=None):
     s.add_argument("--subjects", default="", help="学科，逗号分隔，如 物理,地理")
     s.add_argument("--grade", default="", help="年级，如 高二")
     s.add_argument("--textbook", default="", help="教材版本，如 人教版")
+    s.add_argument("--no-starter", action="store_true", help="不导入第一版题库")
     s.set_defaults(fn=cmd_init)
+
+    s = sp.add_parser("add", help="给题库加学科（复制知识点树和第一版题库）")
+    s.add_argument("subjects", help="学科，逗号分隔")
+    s.add_argument("--no-starter", action="store_true", help="不导入第一版题库")
+    s.set_defaults(fn=cmd_add)
+
+    s = sp.add_parser("packs", help="看技能自带哪些学科的知识点树和第一版题库")
+    s.add_argument("--grade", default="", help="年级，如 高一、初二")
+    s.set_defaults(fn=cmd_packs)
 
     sp.add_parser("check", help="检查题库格式、缺答案、知识点对不上、重复题").set_defaults(fn=cmd_check)
 
@@ -992,9 +1103,9 @@ def main(argv=None):
 
     sp.add_parser("undo", help="删掉最后一条作答记录").set_defaults(fn=cmd_undo)
 
-    s = sp.add_parser("progress", help="已学范围：progress 物理 add K1 K2 / set / remove / show")
+    s = sp.add_parser("progress", help="已学范围：progress 物理 upto K5（学到第5章）/ add K1 K2 / set / remove / show")
     s.add_argument("subject", nargs="?")
-    s.add_argument("action", nargs="?", default="show", choices=["add", "set", "remove", "show"])
+    s.add_argument("action", nargs="?", default="show", choices=["add", "set", "remove", "show", "upto"])
     s.add_argument("ids", nargs="*")
     s.set_defaults(fn=cmd_progress)
 
