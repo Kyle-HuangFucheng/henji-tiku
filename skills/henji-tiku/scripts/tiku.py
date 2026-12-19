@@ -11,6 +11,7 @@
     python3 tiku.py record WL-0003 错 --error 审题错误       # 记一次作答
     python3 tiku.py today                                   # 今日复习单（推题 + 到期复习）
     python3 tiku.py site                                    # 生成离线刷题网页
+    python3 tiku.py theme --preview                         # 8 套网页样式，点着切换；theme 3 --title "我的冲刺站" 换上
 
 题库文件夹默认是当前目录或它的上级里第一个含 tiku.json 的目录；也可以用 --dir 或环境变量 TIKU_DIR 指定。
 """
@@ -985,22 +986,114 @@ def site_data(prj, embed, include_answers=True):
             "mastery": mast, "errors": ERROR_TYPES, "title": prj.cfg.get("网页标题") or "我的题库"}
 
 
-def cmd_site(a):
-    prj = Project(find_root(a.dir))
+def themes():
+    with open(os.path.join(ASSETS, "themes.json"), encoding="utf-8") as f:
+        return json.load(f)["主题"]
+
+
+def pick_theme(name):
+    """按编号（"3"）、名字（"薄荷"）或 "3 薄荷" 找主题；找不到返回 None。"""
+    ts = themes()
+    name = str(name or "").strip()
+    m = re.match(r"(\d+)", name)
+    if m and 1 <= int(m.group(1)) <= len(ts):
+        return int(m.group(1)), ts[int(m.group(1)) - 1]
+    for i, t in enumerate(ts, 1):
+        if name and (name in t["名"] or t["名"] in name):
+            return i, t
+    return None
+
+
+def _scoped(css, scope):
+    """把一段 CSS 的每个选择器前面加上 scope（预览页里给每个主题单独一套）。"""
+    out = []
+    for rule in css.split("}"):
+        if "{" not in rule:
+            continue
+        sel, body = rule.split("{", 1)
+        out.append(",".join(scope + " " + x.strip() for x in sel.split(",")) + "{" + body + "}")
+    return "".join(out)
+
+
+def theme_css(t, scope=":root"):
+    v = ";".join("{}:{}".format(k, x) for k, x in t.get("vars", {}).items())
+    css = "{}{{{}}}".format(scope, v) if v else ""
+    extra = t.get("css", "")
+    return css + (extra if scope == ":root" else _scoped(extra, scope)) if extra else css
+
+
+PREVIEW_BAR = """<style>#tbar{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--card);border-top:1px solid var(--line);
+padding:8px 12px 10px;font-size:13px;color:var(--ink);box-shadow:0 -4px 16px rgba(0,0,0,.08)}#tbar .r{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+#tbar button{border:1px solid var(--line);background:var(--opt);color:var(--ink);border-radius:16px;padding:3px 11px;cursor:pointer;font-size:13px}
+#tbar button.on{background:var(--accent);border-color:var(--accent);color:var(--on-ink)}#tbar p{margin:0 0 6px;text-align:center;color:var(--mute)}
+body{padding-bottom:110px}</style>
+<div id="tbar"><p>样式预览：点下面的数字切换。选好了告诉 AI「换成 3 号」，还可以顺便给网页起个名字。</p><div class="r" id="tbtns"></div></div>
+<script>(function(){var T=__THEMES__,cur=__CUR__,b=document.getElementById("tbtns");
+function set(i){document.documentElement.setAttribute("data-theme",i);[].forEach.call(b.children,function(x,j){x.className=j+1==i?"on":""});
+document.querySelector("#tbar p").textContent=i+" 号 · "+T[i-1][0]+"："+T[i-1][1]+"。选好了告诉 AI「换成 "+i+" 号」。"}
+T.forEach(function(t,j){var x=document.createElement("button");x.textContent=(j+1)+" "+t[0];x.onclick=function(){set(j+1)};b.appendChild(x)});set(cur)})()</script>
+"""
+
+
+def build_site(prj, embed, preview=False):
     with open(os.path.join(ASSETS, "site_template.html"), encoding="utf-8") as f:
         tpl = f.read()
-    data = site_data(prj, a.embed)
+    data = site_data(prj, embed)
     blob = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
-    out = tpl.replace("/*__DATA__*/null", blob)
+    out = tpl.replace("/*__DATA__*/null", blob).replace("/*__TITLE__*/", html.escape(data["title"]))
+    got = pick_theme(prj.cfg.get("网页主题") or "1") or (1, themes()[0])
+    if preview:
+        style = "".join(theme_css(t, 'html[data-theme="{}"]'.format(i)) for i, t in enumerate(themes(), 1))
+    else:
+        style = theme_css(got[1])
     css = (prj.cfg.get("网页样式") or "").replace("</", "")
-    if css:     # tiku.json 里的“网页样式”：自定义 CSS，改配色、字体（见 references/webpage.md）
-        out = out.replace("</head>", "<style>\n{}\n</style>\n</head>".format(css), 1)
+    style = (style + "\n" + css) if css else style    # “网页样式”的自定义 CSS 盖在主题上面（见 references/webpage.md）
+    if style:
+        out = out.replace("</head>", "<style>\n{}\n</style>\n</head>".format(style.replace("</", "")), 1)
+    if preview:
+        names = json.dumps([[t["名"], t["说"]] for t in themes()], ensure_ascii=False)
+        out = out.replace("</body>", PREVIEW_BAR.replace("__THEMES__", names).replace("__CUR__", str(got[0])) + "</body>", 1)
+    return out, data
+
+
+def cmd_site(a):
+    prj = Project(find_root(a.dir))
+    out, data = build_site(prj, a.embed)
     name = a.out or "刷题网页.html"
     path = write_out(prj, name, out)
     print("已生成：{}（{} 题{}）".format(path, len(data["questions"]), "，图片已内嵌" if a.embed else ""))
     print("用浏览器打开就能刷题；做完点“导出作答”，把复制的文字发给 AI，或者运行 import-log 记进作答记录。")
     if not a.embed and any(q["fig"] for q in data["questions"]):
         print("提示：网页引用了 图/ 里的图片，发给别人或传到手机前用 --embed 把图片打包进网页。")
+
+
+def cmd_theme(a):
+    prj = Project(find_root(a.dir))
+    ts = themes()
+    if a.title and a.title.strip()[:30] != (prj.cfg.get("网页标题") or "我的题库"):
+        print("提醒：改了网页名，旧网页里还没导出的作答不会带过来，先在旧网页点“导出作答”发给 AI。")
+        prj.cfg["网页标题"] = a.title.strip()[:30]
+    if a.name:
+        got = pick_theme(a.name)
+        if not got:
+            raise Fail("没有这个样式：{}。可选：{}".format(a.name, "、".join("{} {}".format(i, t["名"]) for i, t in enumerate(ts, 1))))
+        prj.cfg["网页主题"] = got[1]["名"]
+    if a.name or a.title:
+        prj.save_cfg()
+        out, data = build_site(prj, False)
+        path = write_out(prj, "刷题网页.html", out)
+        print("已换好：样式「{}」，网页名「{}」。重新生成了 {}，刷新浏览器就能看到。".format(
+            prj.cfg.get("网页主题") or ts[0]["名"], data["title"], path))
+        return
+    if a.preview:
+        out, _ = build_site(prj, False, preview=True)
+        path = write_out(prj, "样式预览.html", out)
+        print("已生成：{}。用浏览器打开，点底部的数字切换样式，选好了告诉 AI 编号。".format(path))
+        return
+    cur = (pick_theme(prj.cfg.get("网页主题") or "1") or (1,))[0]
+    for i, t in enumerate(ts, 1):
+        print("{}{} {} —— {}".format("→ " if i == cur else "  ", i, t["名"], t["说"]))
+    print("预览：theme --preview；换样式：theme 3；起名字：theme --title \"小林的冲刺站\"")
 
 
 def cmd_paper(a):
@@ -1133,6 +1226,12 @@ def main(argv=None):
     s.add_argument("--embed", action="store_true", help="把图片打包进网页（发给别人、传手机用）")
     s.add_argument("--out", help="文件名，默认 刷题网页.html")
     s.set_defaults(fn=cmd_site)
+
+    s = sp.add_parser("theme", help="刷题网页的样式：theme 列出 / theme --preview 预览 / theme 3 换样式 / --title 起名字")
+    s.add_argument("name", nargs="?", help="样式编号或名字")
+    s.add_argument("--title", help="网页名字，比如 小林的物理冲刺站")
+    s.add_argument("--preview", action="store_true", help="生成 输出/样式预览.html，在网页里点着切换")
+    s.set_defaults(fn=cmd_theme)
 
     s = sp.add_parser("paper", help="出可打印的练习卷（答案在最后一页）")
     s.add_argument("ids", nargs="*")

@@ -31,7 +31,7 @@ description: 痕迹重构学习法：把学生自己的作业、试卷、学案�
 | 批改刚做完的作业或练习 | `references/tutor.md` 第 1 节 | `find` → `show --answer` → `record` |
 | 今天做什么 / 推题 / 复习 | `references/tutor.md` 第 2 节 | `today` 或 `recommend --subject 物理` |
 | 练习卷、刷题网页、学习报告 | `references/tutor.md` 第 3–5 节 | `paper`、`site`、`report`、`import-log` |
-| 刷题网页换风格、把错题做成讲解网页 | `references/webpage.md` | `site`；讲解网页用豆包的网页能力生成 |
+| 刷题网页换样式/起名字、把错题做成讲解网页 | `references/webpage.md` | `theme --preview` / `theme 3 --title 名字`；讲解网页用豆包的网页能力生成 |
 
 完整命令：`python3 <技能目录>/scripts/tiku.py -h`；每个子命令后加 `-h` 看参数。题库文件夹不在当前目录时，在 `tiku.py` 后面加 `--dir <题库文件夹>`。
 
@@ -62,7 +62,8 @@ description: 痕迹重构学习法：把学生自己的作业、试卷、学案�
 - `references/tutor.md`：批改、推题与复习规则、练习卷、刷题网页、定时任务、学习报告。
 - `references/privacy.md`：未成年人数据、照片里的个人信息、分享前检查、版权。
 - `references/onboarding.md`：第一次搭建的完整流程（3 个问题、建库、第一组题、使用卡、项目指令）。
-- `references/webpage.md`：刷题网页换风格、错题讲解网页、发布分享前的检查。
+- `references/webpage.md`：刷题网页的 8 套样式和自定义风格、错题讲解网页、发布分享前的检查。
+- `assets/themes.json`：刷题网页的 8 套样式。
 - `scripts/tiku.py`：命令行工具（Python 3.8+，无第三方依赖）。
 - `assets/kp/`：高中九科知识点树（AI 按教材目录整理，未经老师审定）；`packs` 命令列出。
 - `assets/starter/`：第一版共享题库（原创题，每科约 20 道），`init` / `add` 时自动导入，题号接在已有题后面。
