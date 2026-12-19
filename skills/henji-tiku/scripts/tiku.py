@@ -11,6 +11,7 @@
     python3 tiku.py record WL-0003 错 --error 审题错误       # 记一次作答
     python3 tiku.py today                                   # 今日复习单（推题 + 到期复习）
     python3 tiku.py site                                    # 生成离线刷题网页
+    python3 tiku.py platform                                # 痕迹重构平台（满血版网站，单文件）
     python3 tiku.py theme --preview                         # 8 套网页样式，点着切换；theme 3 --title "我的冲刺站" 换上
 
 题库文件夹默认是当前目录或它的上级里第一个含 tiku.json 的目录；也可以用 --dir 或环境变量 TIKU_DIR 指定。
@@ -903,8 +904,27 @@ def cmd_import_log(a):
     src = open(a.file, encoding="utf-8").read() if a.file and a.file != "-" else sys.stdin.read()
     have = {(r["时间"][:16], r.get("题号", "")) for r in prj.log()}
     rows, skipped, bad = [], 0, []
+    extra = []
     for line in src.splitlines():
         line = line.strip()
+        if line.startswith("进度|"):
+            parts = (line.split("|") + ["", ""])[:3]
+            subj, ids = parts[1].strip(), [x for x in re.split(r"[,，\s]+", parts[2]) if x]
+            known = [k for k in ids if b["subj_of"].get(k) == subj]
+            if subj:
+                prj.cfg.setdefault("已学", {})[subj] = known
+                extra.append("{} 已学范围改成 {} 个知识点".format(subj, len(known)))
+            continue
+        if line.startswith("外观|"):
+            try:
+                got = json.loads(line[3:])
+            except ValueError:
+                bad.append(line)
+                continue
+            look = prj.cfg.setdefault("平台外观", {})
+            look.update({k: str(v)[:20000] for k, v in got.items() if k in PLATFORM_KEYS})
+            extra.append("平台外观改了：" + "、".join(k for k in got if k in PLATFORM_KEYS))
+            continue
         if not line.startswith("作答|"):
             continue
         parts = (line.split("|") + [""] * 6)[:6]
@@ -921,7 +941,13 @@ def cmd_import_log(a):
         rows.append({"时间": t, "题号": qid, "学科": q["subject"], "知识点": " ".join(q["kp_ids"]), "结果": res,
                      "错因": err if err in ERROR_TYPES else "", "备注": note, "方式": "刷题网页"})
     prj.append_log(rows)
+    if extra:
+        prj.save_cfg()
     print("导入 {} 条，跳过重复 {} 条。".format(len(rows), skipped))
+    for x in extra:
+        print(x)
+    if rows or extra:
+        print("用了痕迹重构平台的话，再运行 platform 重新生成，平台上“待交给豆包”的记录会自动清掉。")
     for x in bad:
         print("没法导入（题号不存在或结果不对）：" + x)
 
@@ -1096,6 +1122,146 @@ def cmd_theme(a):
     print("预览：theme --preview；换样式：theme 3；起名字：theme --title \"小林的冲刺站\"")
 
 
+
+# ---------------------------------------------------------------- 痕迹重构平台（满血版网站前端，单文件）
+PLATFORM_SITE = {"title": "痕迹重构", "student": "同学", "motto": "少做无用题，只做该做的题。", "accent": "#D97757", "custom_css": "",
+                 "announcement": "这是你自己的题库平台。做完题点左下角（手机在右上角）**交给豆包**，把作答发给豆包记账；加题、改题、讲题、换样式都跟豆包说。"}
+PLATFORM_KEYS = tuple(PLATFORM_SITE)
+
+
+def _sig(x):
+    import hashlib
+    return hashlib.md5(json.dumps(x, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:10]
+
+
+def _data_url(path):
+    import base64
+    ext = os.path.splitext(path)[1].lower().lstrip(".") or "png"
+    with open(path, "rb") as fh:
+        return "data:image/{};base64,{}".format("jpeg" if ext == "jpg" else ext, base64.b64encode(fh.read()).decode())
+
+
+def platform_data(prj, embed):
+    b = prj.bank()
+    subs = prj.subjects()
+    if not prj.cfg.get("平台编号"):
+        import uuid
+        prj.cfg["平台编号"] = uuid.uuid4().hex[:12]
+        prj.save_cfg()
+    kpname, kpch, chapters, book_of, learned = {}, {}, {}, {}, []
+    subjects, types = [], []
+    for subj in subs:
+        tree = []
+        for ch in b["trees"].get(subj, {}).get("tree", []):
+            kps = [{"id": k["id"], "name": k["name"], "gk": k.get("gk", 0), "count": len(b["by_kp"].get(k["id"], [])), "card": False}
+                   for k in ch.get("children", [])]
+            tree.append({"id": ch["id"], "name": ch["name"], "book": ch.get("book", ""), "kps": kps})
+            chapters[ch["id"]] = [k["id"] for k in kps]
+            book = (ch.get("book") or "").split(" ")[0]
+            for k in kps:
+                kpname[k["id"]], kpch[k["id"]], book_of[k["id"]] = k["name"], ch["id"], book
+        pts, _ = prj.learned(subj)
+        learned += sorted(pts, key=lambda k: list(kpname).index(k) if k in kpname else 1e9)
+        subjects.append({"id": subj, "tree": tree, "count": 0, "books": [], "origins": [], "materials": []})
+    sj = {x["id"]: x for x in subjects}
+    qs, by_first = [], defaultdict(list)
+    for q in b["Q"].values():
+        if q["subject"] not in sj:
+            continue
+        src = q.get("来源", "")
+        kind = "第一版题库" if "第一版题库" in src else "AI 出题" if src.startswith("AI") else "我的题"
+        book = book_of.get(q["kp_ids"][0], "") if q["kp_ids"] else ""
+        t = q.get("题型", "") or "其他"
+        if t not in types:
+            types.append(t)
+        x = sj[q["subject"]]
+        x["count"] += 1
+        if kind not in x["materials"]:
+            x["materials"].append(kind)
+        if book and book not in [bk["id"] for bk in x["books"]]:
+            x["books"].append({"id": book, "name": book, "count": 0})
+        for bk in x["books"]:
+            if bk["id"] == book:
+                bk["count"] += 1
+        qs.append({"id": q["id"], "subject": q["subject"], "type": t, "difficulty": q["difficulty"], "stem": q.get("题干", ""),
+                   "options": q["options"], "figures": [_img_src(prj, f, embed) for f in q["figures"]],
+                   "kp": [{"id": k, "name": b["names"].get(k, k)} for k in q["kp_ids"]], "origin": None, "origin_kind": kind,
+                   "guangdong": False, "book": book, "book_name": book or "未分册", "material": kind, "block": src, "group": None,
+                   "no": None, "page": None, "uncertain": ["待复核"] if q["review"] else [], "custom": False, "edited": False,
+                   "context": None, "points": None, "tags": [x for x in re.split(r"[\s#,，]+", q.get("标签", "")) if x],
+                   "has_expl_fig": False, "ctx": None, "answer": q.get("答案", ""), "explanation": q.get("解析", ""),
+                   "explanation_figures": [], "traps": [], "methods": [], "value_note": q.get("备注") or None,
+                   "source_book": book or q["subject"], "my_answer": q.get("痕迹") or None, "fp": q["id"], "sim": [], "dup": []})
+        if q["kp_ids"]:
+            by_first[q["kp_ids"][0]].append(q["id"])
+    for d in qs:
+        if d["kp"]:
+            d["sim"] = [i for i in by_first[d["kp"][0]["id"]] if i != d["id"]][:6]
+    for x in subjects:
+        x["origins"] = list(x["materials"])
+    attempts = []
+    for r in sorted(prj.log(), key=lambda r: r["时间"]):
+        kps = (r.get("知识点") or "").split()
+        if r.get("结果") not in RESULTS or not kps:
+            continue
+        t = r["时间"].strip().replace(" ", "T")
+        t = (t + "T00:00:00")[:19] if len(t) == 10 else t[:19]
+        attempts.append({"time": t, "qid": r.get("题号") or None, "subject": r.get("学科") or None, "kp": kps, "result": r["结果"],
+                         "error_type": r.get("错因") or None, "note": r.get("备注") or None, "source": None, "minutes": None,
+                         "via": r.get("方式") or "题库", "ext_key": None})
+    site = dict(PLATFORM_SITE)
+    site.update({k: str(v) for k, v in (prj.cfg.get("平台外观") or {}).items() if k in PLATFORM_KEYS})
+    return {"key": prj.cfg["平台编号"], "version": date.today().isoformat(), "site": site, "subjects": subjects,
+            "types": types or ["单选"], "errors": ERROR_TYPES, "kpname": kpname, "kpch": kpch, "chapters": chapters,
+            "learned": learned, "questions": qs, "attempts": attempts, "cards": {},
+            "sig": {"learned": _sig(sorted(learned)), "site": _sig(site)}}
+
+
+ACCENTS = {"橙": "#D97757", "红": "#C6613F", "绿": "#6F8A55", "蓝": "#5E8CB8", "紫": "#8A6A9E", "黄": "#C9962E", "黑": "#1F1E1D",
+           "粉": "#D9738F", "青": "#3E9C9A"}
+
+
+def cmd_platform(a):
+    prj = Project(find_root(a.dir))
+    look = prj.cfg.get("平台外观") or {}
+    changed = []
+    for k, v in (("title", a.title), ("student", a.student), ("motto", a.motto), ("announcement", a.announcement)):
+        if v is not None:
+            look[k] = v.strip()[:200]
+            changed.append(k)
+    if a.accent:
+        c = ACCENTS.get(a.accent.strip().rstrip("色"), a.accent.strip())
+        if not re.match(r"^#[0-9a-fA-F]{6}$", c):
+            raise Fail("主题色写颜色名（{}）或 #5E8CB8 这样的色号".format("、".join(ACCENTS)))
+        look["accent"] = c
+        changed.append("accent")
+    if changed:
+        prj.cfg["平台外观"] = look
+        prj.save_cfg()
+    pdir = os.path.join(ASSETS, "platform")
+    rd = lambda n: open(os.path.join(pdir, n), encoding="utf-8").read()
+    data = platform_data(prj, a.embed)
+    js = lambda t: re.sub(r"</(script)", r"<\\/\1", t, flags=re.I)
+    blob = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+    css = rd("app.css").replace("/*__LOGO__*/", _data_url(os.path.join(pdir, "logo.png")))
+    out = rd("index.html")
+    for k, v in (("/*__FAVICON__*/", _data_url(os.path.join(pdir, "favicon.png"))), ("/*__CSS__*/", css),
+                 ("/*__DATA__*/", "window.HENJI=" + blob + ";"), ("/*__API__*/", js(rd("henji-api.js"))),
+                 ("/*__APP__*/", js(rd("app.js"))), ("/*__QUIZ__*/", js(rd("quiz.js")))):
+        assert k in out, k
+        out = out.replace(k, v)
+    out = out.replace("<title>痕迹重构</title>", "<title>{}</title>".format(html.escape(data["site"]["title"])), 1)
+    name = a.out or "痕迹重构平台.html"
+    path = write_out(prj, name, out)
+    n = len(data["questions"])
+    print("已生成：{}（{} 科 {} 题，{} 条作答记录{}）".format(path, len(data["subjects"]), n, len(data["attempts"]),
+                                                       "，图片已内嵌" if a.embed else ""))
+    print("这是满血版痕迹重构平台：今日推题、题库筛选、知识图谱、练习篮出卷、在线答题、学习记录。用浏览器打开（豆包云电脑里会在右侧预览）。")
+    print("新作答存在打开它的那台设备的浏览器里；做完点「交给豆包」复制文字发给 AI，用 import-log 记进题库，再重新运行 platform。")
+    if not a.embed and any(q["figures"] for q in data["questions"]):
+        print("提示：有题图。要发到手机或别的设备，用 --embed 把图片打包进去。")
+
+
 def cmd_paper(a):
     prj = Project(find_root(a.dir))
     b = prj.bank()
@@ -1232,6 +1398,16 @@ def main(argv=None):
     s.add_argument("--title", help="网页名字，比如 小林的物理冲刺站")
     s.add_argument("--preview", action="store_true", help="生成 输出/样式预览.html，在网页里点着切换")
     s.set_defaults(fn=cmd_theme)
+
+    s = sp.add_parser("platform", help="生成痕迹重构平台（满血版网站：今日推题、题库、知识图谱、练习篮、在线答题）")
+    s.add_argument("--embed", action="store_true", help="把题图打包进网页（发到手机、别的设备用）")
+    s.add_argument("--out", help="文件名，默认 痕迹重构平台.html")
+    s.add_argument("--title", help="平台名字，比如 小林的冲刺站")
+    s.add_argument("--student", help="首页怎么称呼学生（昵称，别写真名）")
+    s.add_argument("--accent", help="主题色：橙/红/绿/蓝/紫/黄/黑/粉/青，或 #5E8CB8")
+    s.add_argument("--motto", help="首页口号")
+    s.add_argument("--announcement", help="首页公告（支持 Markdown，空字符串不显示）")
+    s.set_defaults(fn=cmd_platform)
 
     s = sp.add_parser("paper", help="出可打印的练习卷（答案在最后一页）")
     s.add_argument("ids", nargs="*")

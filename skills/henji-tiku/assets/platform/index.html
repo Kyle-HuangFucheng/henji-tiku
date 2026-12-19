@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F5F3EC" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1F1E1D" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>痕迹重构</title>
+<link rel="icon" type="image/png" href="/*__FAVICON__*/">
+<link rel="apple-touch-icon" href="/*__FAVICON__*/">
+<style>/*__CSS__*/</style>
+<style id="custom-css"></style>
+<script>
+  // 外观：time 跟随时间（6:30–18:30 浅色，其余深色，默认）、'' 跟随系统、light、dark
+  window.tikuTheme = function () {
+    var m = 'time';
+    try { var raw = localStorage.getItem('tiku-theme'); if (raw != null) { try { m = JSON.parse(raw); } catch (e) { m = raw; } } } catch (e) {}
+    if (['time', '', 'light', 'dark'].indexOf(m) < 0) m = 'time';
+    var d = new Date(), mins = d.getHours() * 60 + d.getMinutes(), day = mins >= 390 && mins < 1110;
+    var sys = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    var eff = m === 'light' || m === 'dark' ? m : m === 'time' ? (day ? 'light' : 'dark') : sys;
+    var r = document.documentElement;
+    if (m === '') delete r.dataset.theme; else r.dataset.theme = eff;
+    r.dataset.eff = eff;
+    var metas = document.querySelectorAll('meta[name="theme-color"]');
+    for (var i = 0; i < metas.length; i++) metas[i].setAttribute('content', eff === 'dark' ? '#1F1E1D' : '#F5F3EC');
+    return { mode: m, eff: eff, day: day };
+  };
+  window.tikuTheme();
+  window.MathJax = { loader: { load: ['ui/safe'] }, tex: { autoload: { html: [] }, inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']] },
+    svg: { fontCache: 'global' }, startup: { typeset: false }, options: { enableMenu: false } };
+</script>
+<script src="https://cdn.bootcdn.net/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js';document.head.appendChild(s)"></script>
+</head>
+<body>
+<div id="app" class="app">
+  <aside class="side" id="side">
+    <button class="icon-btn theme-btn" data-act="theme-toggle" type="button" aria-label="切换深浅色"></button>
+    <a class="brand" href="#/today" aria-label="首页">
+      <span class="logo" aria-hidden="true"></span>
+      <span class="brand-name" id="brand-name">痕迹重构</span>
+    </a>
+    <div class="subj-sw" role="tablist" aria-label="切换学科"></div>
+    <nav class="nav" id="nav"></nav>
+    <div class="side-foot">
+      <button class="ask-btn" data-act="ai-open" type="button"><span class="spark sm"></span><span>问问豆包</span><kbd>⌘K</kbd></button>
+      <button class="ask-btn henji-hand" data-act="henji-export" type="button"><span>交给豆包</span><b class="henji-n" hidden>0</b></button>
+      <div class="side-meta" id="side-meta"></div>
+    </div>
+  </aside>
+  <header class="topbar">
+    <a class="brand" href="#/today"><span class="logo" aria-hidden="true"></span><span class="brand-name" id="brand-name-m">痕迹重构</span></a>
+    <span class="row" style="gap:2px"><button class="icon-btn theme-btn" data-act="theme-toggle" type="button" aria-label="切换深浅色"></button><button class="icon-btn" data-act="ai-open" type="button" aria-label="问问豆包"><span class="spark sm"></span></button><button class="btn sm henji-hand-m" data-act="henji-export" type="button">交给豆包<b class="henji-n" hidden>0</b></button></span>
+  </header>
+  <div class="subj-sw subj-sw-m" role="tablist" aria-label="切换学科"></div>
+  <main class="main" id="main" tabindex="-1"></main>
+  <nav class="tabbar" id="tabbar"></nav>
+  <section class="ai" id="ai" aria-label="豆包助手" hidden></section>
+</div>
+<div id="layer"></div>
+<div id="toasts" aria-live="polite"></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <filter id="rough"><feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="2" seed="3"/><feDisplacementMap in="SourceGraphic" scale="1.6"/></filter>
+  </defs>
+</svg>
+<script>/*__DATA__*/</script>
+<script>/*__API__*/</script>
+<script>/*__APP__*/</script>
+<script>/*__QUIZ__*/</script>
+</body>
+</html>

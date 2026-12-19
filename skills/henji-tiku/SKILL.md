@@ -30,8 +30,8 @@ description: 痕迹重构学习法：把学生自己的作业、试卷、学案�
 | 把照片 / PDF / 文字资料做成题 | `references/build.md` | `next-id` → 写进 `题库/<学科>.md` → `check` → 对痕迹逐题 `record --via 痕迹` |
 | 批改刚做完的作业或练习 | `references/tutor.md` 第 1 节 | `find` → `show --answer` → `record` |
 | 今天做什么 / 推题 / 复习 | `references/tutor.md` 第 2 节 | `today` 或 `recommend --subject 物理` |
-| 练习卷、刷题网页、学习报告 | `references/tutor.md` 第 3–5 节 | `paper`、`site`、`report`、`import-log` |
-| 刷题网页换样式/起名字、把错题做成讲解网页 | `references/webpage.md` | `theme --preview` / `theme 3 --title 名字`；讲解网页用豆包的网页能力生成 |
+| 痕迹重构平台（满血版网站）、练习卷、学习报告 | `references/webpage.md` 第 0 节、`tutor.md` 第 3–5 节 | `platform`、`paper`、`report`；学生发回“交给豆包”的文字 → `import-log` → 再 `platform` |
+| 平台改名字/换颜色/改样式、轻量刷题网页、把错题做成讲解网页 | `references/webpage.md` | `platform --title 名字 --accent 蓝`；轻量网页 `site` / `theme 3`；讲解网页用豆包的网页能力生成 |
 
 完整命令：`python3 <技能目录>/scripts/tiku.py -h`；每个子命令后加 `-h` 看参数。题库文件夹不在当前目录时，在 `tiku.py` 后面加 `--dir <题库文件夹>`。
 
@@ -63,7 +63,8 @@ description: 痕迹重构学习法：把学生自己的作业、试卷、学案�
 - `references/privacy.md`：未成年人数据、照片里的个人信息、分享前检查、版权。
 - `references/onboarding.md`：第一次搭建的完整流程（3 个问题、建库、第一组题、使用卡、项目指令）。
 - `references/webpage.md`：刷题网页的 8 套样式和自定义风格、错题讲解网页、发布分享前的检查。
-- `assets/themes.json`：刷题网页的 8 套样式。
+- `assets/themes.json`：轻量刷题网页的 8 套样式。
+- `assets/platform/`：痕迹重构平台的前端（作者自用平台的网页端，接口在 `henji-api.js` 里用浏览器模拟）。`platform` 命令把它和题库拼成一个单文件网页。不要改这里的文件，改样式写 `tiku.json` 的 `平台外观`。
 - `scripts/tiku.py`：命令行工具（Python 3.8+，无第三方依赖）。
 - `assets/kp/`：高中九科知识点树（AI 按教材目录整理，未经老师审定）；`packs` 命令列出。
 - `assets/starter/`：第一版共享题库（原创题，每科约 20 道），`init` / `add` 时自动导入，题号接在已有题后面。
