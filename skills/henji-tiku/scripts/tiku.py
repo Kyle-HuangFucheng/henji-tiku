@@ -1,0 +1,1058 @@
+#!/usr/bin/env python3
+"""痕迹重构 · 个人题库工具（单文件，只用 Python 标准库，3.8+）。
+
+题库是人能直接读写的 Markdown，作答记录是 CSV，AI 和人都能改。这个脚本只做需要算准的事：
+查格式、找原题、记作答、算掌握度、排复习、推题、出练习卷和刷题网页。
+
+    python3 tiku.py init 我的题库 --subjects 物理,地理      # 建一个题库文件夹
+    python3 tiku.py check                                   # 检查题目格式
+    python3 tiku.py find "一辆汽车以 10 m/s 的速度"          # 照片上读到的题干 → 找原题
+    python3 tiku.py record WL-0003 错 --error 审题错误       # 记一次作答
+    python3 tiku.py today                                   # 今日复习单（推题 + 到期复习）
+    python3 tiku.py site                                    # 生成离线刷题网页
+
+题库文件夹默认是当前目录或它的上级里第一个含 tiku.json 的目录；也可以用 --dir 或环境变量 TIKU_DIR 指定。
+"""
+import argparse
+import csv
+import difflib
+import glob
+import html
+import io
+import json
+import os
+import random
+import re
+import shutil
+import sys
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+
+if hasattr(sys.stdout, "reconfigure"):
+    for _s in (sys.stdout, sys.stderr):
+        try:
+            _s.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ASSETS = os.path.join(os.path.dirname(HERE), "assets")
+RESULTS = ("对", "半对", "错")
+SCORE = {"对": 1.0, "半对": 0.5, "错": 0.0}
+REVIEW_DAYS = (1, 3, 7)
+ERROR_TYPES = ["概念不清", "公式记错", "审题错误", "计算错误", "读图错误", "答题要点不全", "表述不规范",
+               "记忆不牢", "不会做", "粗心", "其他"]
+PREFIX = {"物理": "WL", "化学": "HX", "数学": "SX", "语文": "YW", "英语": "YY", "地理": "DL", "生物": "SW",
+          "历史": "LS", "政治": "ZZ", "道德与法治": "DF", "科学": "KX"}
+FIELDS = ["来源", "学科", "题型", "难度", "知识点", "题干", "选项", "答案", "解析", "痕迹", "图", "标签", "备注"]
+ALIASES = {"出处": "来源", "题目": "题干", "参考答案": "答案", "正确答案": "答案", "答案解析": "解析",
+           "作答": "痕迹", "作答情况": "痕迹", "我的作答": "痕迹", "Kyle作答情况": "痕迹", "插图": "图", "图片": "图",
+           "考点": "知识点", "知识点标签": "知识点", "类型": "题型"}
+LOG_HEAD = ["时间", "题号", "学科", "知识点", "结果", "错因", "备注", "方式"]
+STATUS_ORDER = {"不会": 0, "不稳": 1, "未测": 2, "会": 3}
+
+
+class Fail(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- project
+def find_root(given=None):
+    d = given or os.environ.get("TIKU_DIR")
+    if d:
+        if not os.path.exists(os.path.join(d, "tiku.json")):
+            raise Fail("{} 里没有 tiku.json。先运行：python3 tiku.py init {}".format(d, d))
+        return os.path.abspath(d)
+    cur = os.path.abspath(os.getcwd())
+    while True:
+        if os.path.exists(os.path.join(cur, "tiku.json")):
+            return cur
+        up = os.path.dirname(cur)
+        if up == cur:
+            raise Fail("没找到题库文件夹（含 tiku.json 的目录）。先运行：python3 tiku.py init 我的题库，"
+                       "或者用 --dir 指定。")
+        cur = up
+
+
+class Project:
+    def __init__(self, root):
+        self.root = root
+        self.cfg_path = os.path.join(root, "tiku.json")
+        with open(self.cfg_path, encoding="utf-8") as f:
+            self.cfg = json.load(f)
+        self.log_path = os.path.join(root, "记录", "作答.csv")
+        self._bank = None
+
+    def p(self, *parts):
+        return os.path.join(self.root, *parts)
+
+    def save_cfg(self):
+        with open(self.cfg_path, "w", encoding="utf-8") as f:
+            json.dump(self.cfg, f, ensure_ascii=False, indent=2)
+
+    # ---------- knowledge trees
+    def trees(self):
+        out = {}
+        for path in sorted(glob.glob(self.p("知识点", "*.json"))):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    t = json.load(f)
+            except ValueError as e:
+                raise Fail("{} 不是合法 JSON：{}".format(os.path.relpath(path, self.root), e))
+            subj = t.get("subject") or os.path.splitext(os.path.basename(path))[0]
+            out[subj] = t
+        return out
+
+    # ---------- bank
+    def bank(self):
+        if self._bank is not None:
+            return self._bank
+        trees = self.trees()
+        names, subj_of = {}, {}
+        for subj, t in trees.items():
+            for ch in t.get("tree", []):
+                names[ch["id"]] = ch["name"]
+                subj_of[ch["id"]] = subj
+                for k in ch.get("children", []):
+                    names[k["id"]] = k["name"]
+                    subj_of[k["id"]] = subj
+        Q, problems = {}, []
+        for path in sorted(glob.glob(self.p("题库", "*.md"))):
+            subj = os.path.splitext(os.path.basename(path))[0]
+            for q in parse_md(path, subj):
+                q["file"] = os.path.relpath(path, self.root)
+                if q["id"] in Q:
+                    problems.append("题号重复：{}（{} 第 {} 行，和 {}）".format(q["id"], q["file"], q["line"], Q[q["id"]]["file"]))
+                    continue
+                q["kp_ids"], q["kp_unknown"] = resolve_kp(q.get("知识点", ""), names, subj_of, q["subject"])
+                q["_n"] = norm(q.get("题干", "") + "".join(q.get("options", {}).values()))
+                Q[q["id"]] = q
+        by_kp = defaultdict(list)
+        for q in Q.values():
+            for k in q["kp_ids"]:
+                by_kp[k].append(q["id"])
+        self._bank = dict(Q=Q, names=names, subj_of=subj_of, trees=trees, by_kp=by_kp, problems=problems)
+        return self._bank
+
+    def subjects(self):
+        b = self.bank()
+        s = set(b["trees"]) | {q["subject"] for q in b["Q"].values()} | set(self.cfg.get("学科", []))
+        return sorted(s, key=lambda x: list(PREFIX).index(x) if x in PREFIX else 99)
+
+    # ---------- attempts
+    def log(self):
+        if not os.path.exists(self.log_path):
+            return []
+        with open(self.log_path, encoding="utf-8-sig", newline="") as f:
+            return [r for r in csv.DictReader(f) if r.get("时间")]
+
+    def append_log(self, rows):
+        new = not os.path.exists(self.log_path) or os.path.getsize(self.log_path) == 0
+        os.makedirs(os.path.dirname(self.log_path), exist_ok=True)
+        with open(self.log_path, "a", encoding="utf-8-sig" if new else "utf-8", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=LOG_HEAD)
+            if new:
+                w.writeheader()
+            for r in rows:
+                w.writerow({k: r.get(k, "") for k in LOG_HEAD})
+
+    def history(self):
+        h = defaultdict(list)
+        for r in sorted(self.log(), key=lambda r: r["时间"]):
+            for k in (r.get("知识点") or "").split():
+                h[k].append((r["时间"], r["结果"], r.get("题号", "")))
+        return h
+
+    def learned(self, subj):
+        """已学范围：tiku.json 里 "已学" 写了就用它（章编号会展开成整章）；没写就当题库里出现过的知识点都学过。"""
+        b = self.bank()
+        conf = (self.cfg.get("已学") or {}).get(subj)
+        pts = {k for k, s in b["subj_of"].items() if s == subj and "." in k}
+        if conf:
+            out = set()
+            for x in conf:
+                out |= {x} if "." in x else {k for k in pts if k.split(".")[0] == x}
+            return out & pts if pts else out, True
+        used = {k for q in b["Q"].values() if q["subject"] == subj for k in q["kp_ids"]}
+        return used, False
+
+
+# ---------------------------------------------------------------- markdown parsing
+HEAD_RE = re.compile(r"^##\s*\[([^\]]+)\]\s*(.*)$")
+FIELD_RE = re.compile(r"^\s*[-*]\s*(?:\*\*)?([^\s：:*]{1,8})(?:\*\*)?\s*[：:]\s*(?:\*\*)?\s*(.*)$")
+OPT_RE = re.compile(r"(?:^|\s|　|\n)(?:[-*]\s*)?\(?([A-H])\)?\s*[\.．、:：)]\s*")
+
+
+def norm(s):
+    return re.sub(r"[\W_]+", "", re.sub(r"\\[a-zA-Z]+", "", s or ""))
+
+
+def parse_options(text):
+    text = text.strip()
+    if not text:
+        return {}
+    marks = list(OPT_RE.finditer("\n" + text))
+    if len(marks) < 2:
+        return {}
+    src = "\n" + text
+    out = {}
+    for i, m in enumerate(marks):
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(src)
+        out[m.group(1)] = src[m.end():end].strip().rstrip("；;")
+    return out
+
+
+def parse_md(path, default_subject):
+    with open(path, encoding="utf-8-sig") as f:
+        lines = f.read().splitlines()
+    out, cur, field = [], None, None
+    for n, line in enumerate(lines, 1):
+        m = HEAD_RE.match(line)
+        if m:
+            cur = {"id": m.group(1).strip(), "title": m.group(2).strip(), "line": n, "subject": default_subject}
+            out.append(cur)
+            field = None
+            continue
+        if cur is None:
+            continue
+        if line.startswith("#"):          # 其他标题 = 这道题结束
+            cur, field = None, None
+            continue
+        fm = FIELD_RE.match(line)
+        if fm:
+            name = ALIASES.get(fm.group(1), fm.group(1))
+            if name in FIELDS:
+                field = name
+                val = fm.group(2).strip()
+                # “题型：单选 ｜ 难度：3” 这类写在一行的
+                parts = re.split(r"\s*[｜|]\s*(?=[^\s：:]{1,6}[：:])", val) if name in ("题型", "难度", "来源", "学科") else [val]
+                cur[field] = (cur.get(field, "") + "\n" + parts[0]).strip() if field in cur else parts[0]
+                for extra in parts[1:]:
+                    k, _, v = re.split(r"([：:])", extra, maxsplit=1)
+                    k = ALIASES.get(k.strip(), k.strip())
+                    if k in FIELDS:
+                        cur[k] = v.strip()
+                continue
+        if field:
+            cur[field] = (cur.get(field, "") + "\n" + line.strip()).strip() if line.strip() else cur.get(field, "") + "\n"
+    for q in out:
+        for k in list(q):
+            if isinstance(q[k], str):
+                q[k] = q[k].strip()
+        if q.get("学科"):
+            q["subject"] = q["学科"]
+        q["options"] = parse_options(q.get("选项", ""))
+        d = re.search(r"\d+(\.\d+)?", q.get("难度", ""))
+        q["difficulty"] = min(5.0, max(1.0, float(d.group()))) if d else 3.0
+        q["review"] = "待复核" in (q.get("标签", "") + q.get("备注", "") + q.get("title", ""))
+        q["ai_answer"] = "AI" in q.get("答案", "") and "解答" in q.get("答案", "")
+        q["real_exam"] = "高考" in q.get("来源", "") and "真题" in (q.get("来源", "") + q.get("标签", ""))
+        q["answer_letters"] = "".join(sorted(set(re.findall(r"[A-H]", re.sub(r"[（(].*?[)）]", "", q.get("答案", "")).split("\n")[0][:12]))))
+        q["figures"] = [x.strip() for x in re.split(r"[\s,，；;]+", q.get("图", "")) if x.strip()]
+    return out
+
+
+def resolve_kp(text, names, subj_of, subj):
+    """从“知识点”字段取编号；只写了名字的，按名字在本学科的树上找。"""
+    ids, unknown = [], []
+    if not text:
+        return ids, unknown
+    for raw in re.split(r"[,，；;、\n]+", text):
+        raw = raw.strip().lstrip("#")
+        if not raw:
+            continue
+        m = re.match(r"([A-Za-z]{1,3}\d+(?:\.\d+)?)", raw)
+        if m:
+            k = m.group(1).upper()
+            (ids if k in names else unknown).append(k if k in names else raw)
+            continue
+        hit = [k for k, nm in names.items() if subj_of.get(k) == subj and "." in k and (raw == nm or (len(raw) >= 3 and raw in nm))]
+        if len(hit) == 1:
+            ids.append(hit[0])
+        else:
+            unknown.append(raw)
+    seen = []
+    for k in ids:
+        if k not in seen:
+            seen.append(k)
+    return seen, unknown
+
+
+# ---------------------------------------------------------------- mastery rules
+def status_of(hist):
+    """一个知识点的作答（从早到晚）→ 会 / 不稳 / 不会 / 未测。
+    看最近 5 次（半对算 0.5）；从没错过且正确率 ≥ 0.8 → 会；错过以后要连对 3 次才算会；< 0.5 → 不会。"""
+    if not hist:
+        return "未测"
+    last5 = [r for _, r, _ in hist[-5:]]
+    acc = sum(SCORE.get(r, 0) for r in last5) / len(last5)
+    if any(r != "对" for _, r, _ in hist):
+        if len(hist) >= 3 and all(r == "对" for _, r, _ in hist[-3:]):
+            return "会"
+    elif acc >= 0.8:
+        return "会"
+    return "不会" if acc < 0.5 else "不稳"
+
+
+def parse_time(t):
+    try:
+        return datetime.fromisoformat(t.strip().replace("T", " ")[:19])
+    except ValueError:
+        return datetime.fromisoformat(t.strip()[:10])
+
+
+def due_review(hist, today=None):
+    """错了以后第 1、3、7 天各复习一次；那天之后练过就算复习过。返回 (是否到期, 说明)。"""
+    today = today or date.today()
+    wrong = [(t, q) for t, r, q in hist if r == "错"]
+    if not wrong:
+        return False, ""
+    w = parse_time(wrong[-1][0]).date()
+    last = parse_time(hist[-1][0]).date()
+    for k in reversed(REVIEW_DAYS):
+        if w + timedelta(days=k) <= today and last < w + timedelta(days=k):
+            return True, "{} 做错，第 {} 天复习".format(w.strftime("%m-%d"), k)
+    return False, ""
+
+
+# ---------------------------------------------------------------- helpers
+def brief(q, n=60):
+    s = re.sub(r"\s+", " ", q.get("题干", ""))
+    return s if len(s) <= n else s[:n] + "…"
+
+
+def kp_label(b, ids):
+    return "、".join("{} {}".format(k, b["names"].get(k, "")) for k in ids) or "（无知识点）"
+
+
+def write_out(prj, name, text):
+    os.makedirs(prj.p("输出"), exist_ok=True)
+    path = prj.p("输出", name)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return path
+
+
+def q_markdown(q, b, with_answer=False, idx=None):
+    head = "### {}{}".format("{}. ".format(idx) if idx else "", q["id"])
+    meta = " · ".join(x for x in [q.get("题型"), q.get("来源")] if x)
+    lines = [head, "*{}*  知识点：{}".format(meta, kp_label(b, q["kp_ids"])) if meta else "知识点：" + kp_label(b, q["kp_ids"]), "",
+             q.get("题干", "")]
+    for f in q.get("figures", []):
+        lines.append("![图]({})".format(f))
+    for k, v in q.get("options", {}).items():
+        lines.append("- {}. {}".format(k, v))
+    if with_answer:
+        lines += ["", "**答案**：" + (q.get("答案") or "（缺）")]
+        if q.get("解析"):
+            lines.append("**解析**：" + q["解析"])
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- recommend
+def mastery_rows(prj, subj):
+    b, h = prj.bank(), prj.history()
+    lr, _ = prj.learned(subj)
+    rows = []
+    for k, nm in b["names"].items():
+        if "." not in k or b["subj_of"].get(k) != subj:
+            continue
+        hist = h.get(k, [])
+        due, why = due_review(hist)
+        rows.append(dict(kp=k, name=nm, learned=k in lr, status=status_of(hist), n=len(hist), due=due, why=why,
+                         questions=len(b["by_kp"].get(k, []))))
+    return rows
+
+
+def recommend(prj, subj, n=10, mode="日常", chapter=""):
+    b, h = prj.bank(), prj.history()
+    lr, _ = prj.learned(subj)
+    if not lr:
+        raise Fail("{} 还没有可推的知识点：题库里的题都没挂知识点，或者没设已学范围。".format(subj))
+    log = prj.log()
+    done = {r["题号"] for r in log if r.get("题号")}
+    last_res = {}
+    for r in sorted(log, key=lambda r: r["时间"]):
+        if r.get("题号"):
+            last_res[r["题号"]] = r["结果"]
+    rnd = random.Random(date.today().isoformat() + mode + subj)
+    st = {k: status_of(h.get(k, [])) for k in lr}
+
+    def ok(q, allow_done=False):
+        return (q["subject"] == subj and q["kp_ids"] and all(k in lr for k in q["kp_ids"])
+                and (allow_done or q["id"] not in done) and q.get("答案")
+                and (not chapter or any(k.split(".")[0] == chapter for k in q["kp_ids"])))
+
+    def pick(kps, target, per_kp, why):
+        got = []
+        for k in kps:
+            pool = [b["Q"][i] for i in b["by_kp"].get(k, []) if ok(b["Q"][i])]
+            rnd.shuffle(pool)
+            pool.sort(key=lambda q: (abs(q["difficulty"] - target), q["review"], q["ai_answer"], not q["real_exam"]))
+            got += [(q, why(k)) for q in pool[:per_kp]]
+        return got
+
+    def weak_why(k):
+        hist = h.get(k, [])[-5:]
+        right = sum(SCORE.get(r, 0) for _, r, _ in hist)
+        return "{} {}「{}」：最近 {} 次得分 {:g}/{}".format(k, b["names"][k], st[k], len(hist), right, len(hist))
+
+    out = []
+    if mode == "诊断":
+        out = pick([k for k in sorted(lr) if st[k] == "未测"], 3, 1, lambda k: "{} {} 还没测过，先摸底".format(k, b["names"][k]))
+    elif mode == "提高":
+        out = pick([k for k in lr if st[k] == "会"], 4.5, 2, lambda k: "{} {} 已经会了，上难度".format(k, b["names"][k]))
+    else:
+        due = [k for k in sorted(lr) if due_review(h.get(k, []))[0]]
+        for k in due:      # 到期复习：优先重做当初做错的原题（这就是“痕迹”）
+            why = due_review(h.get(k, []))[1]
+            wrong_q = [qid for _, r, qid in h.get(k, []) if r == "错" and qid in b["Q"] and last_res.get(qid) == "错"]
+            if wrong_q and ok(b["Q"][wrong_q[-1]], allow_done=True):
+                out.append((b["Q"][wrong_q[-1]], "重做错题：{} {}，{}".format(k, b["names"][k], why)))
+            else:
+                out += pick([k], 2.5, 1, lambda k, why=why: "到期复习：{} {}，{}".format(k, b["names"][k], why))
+        weak = sorted([k for k in lr if st[k] in ("不会", "不稳") and k not in due], key=lambda k: STATUS_ORDER[st[k]])
+        for k in weak:     # 题少的时候没有新题可推，就把最近做错/半对的原题再推一次
+            got = pick([k], 2.5, 2, weak_why)
+            if not got:
+                redo = [qid for _, r, qid in h.get(k, []) if r != "对" and qid in b["Q"] and last_res.get(qid) != "对"]
+                if redo and ok(b["Q"][redo[-1]], allow_done=True):
+                    got = [(b["Q"][redo[-1]], "再做一遍：" + weak_why(k))]
+            out += got
+        rest = [k for k in sorted(lr) if k not in due and k not in weak and st[k] != "会"]
+        rnd.shuffle(rest)
+        out += pick(rest, 3, 1, lambda k: "{} {} 还没测过".format(k, b["names"][k]))
+        if len(out) < n:
+            out += pick([k for k in lr if st[k] == "会"], 3.5, 1, lambda k: "{} {} 已会，保持手感".format(k, b["names"][k]))
+    seen, final = set(), []
+    for q, why in out:
+        if q["id"] not in seen:
+            seen.add(q["id"])
+            if q["real_exam"]:
+                why += "；高考真题"
+            final.append((q, why))
+    return final[:n], st
+
+
+# ---------------------------------------------------------------- commands
+def cmd_init(a):
+    root = os.path.abspath(a.folder)
+    if os.path.exists(os.path.join(root, "tiku.json")):
+        print("{} 已经是题库文件夹了，没有改动。".format(root))
+        return
+    subjects = [s.strip() for s in re.split(r"[,，、\s]+", a.subjects or "") if s.strip()]
+    for d in ("题库", "知识点", "图", "记录", "原始资料", "输出"):
+        os.makedirs(os.path.join(root, d), exist_ok=True)
+    cfg = {"学生": {"年级": a.grade or "", "教材": a.textbook or "", "目标": ""}, "学科": subjects, "已学": {},
+           "说明": "已学：{学科: [章编号或知识点编号]}，不写就按题库里出现过的知识点推题。学生信息不要写真名、学校、学号。"}
+    with open(os.path.join(root, "tiku.json"), "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+    kp_dir = os.path.join(ASSETS, "kp")
+    copied = []
+    for s in subjects:
+        cands = sorted(glob.glob(os.path.join(kp_dir, "*{}*.json".format(s))))
+        if cands:
+            shutil.copy(cands[0], os.path.join(root, "知识点", s + ".json"))
+            copied.append("{} ← {}".format(s, os.path.basename(cands[0])))
+        md = os.path.join(root, "题库", s + ".md")
+        if not os.path.exists(md):
+            with open(md, "w", encoding="utf-8") as f:
+                f.write("# {}题库\n\n> 每道题以“## [题号]”开头，字段见技能里的 references/format.md。可以直接手改。\n".format(s))
+    with open(os.path.join(root, "记录", "作答.csv"), "w", encoding="utf-8-sig", newline="") as f:
+        csv.writer(f).writerow(LOG_HEAD)
+    with open(os.path.join(root, "说明.md"), "w", encoding="utf-8") as f:
+        f.write(README_PROJECT)
+    print("已建好题库文件夹：{}".format(root))
+    print("学科：{}".format("、".join(subjects) or "（还没填，之后在 tiku.json 里加）"))
+    print("知识点树：{}".format("；".join(copied) or "没有现成的，要按教材目录新建（见 references/kp.md）"))
+    missing = [s for s in subjects if not any(s in c for c in copied)]
+    if missing:
+        print("这些学科需要新建知识点树：{}".format("、".join(missing)))
+
+
+README_PROJECT = """# 我的题库
+
+这个文件夹是你的个人题库，由「痕迹重构」技能维护。所有东西都是普通文件，可以直接打开看、手动改。
+
+| 位置 | 放什么 |
+|---|---|
+| 原始资料/ | 拍的试卷、作业、学案照片和 PDF（建库素材） |
+| 题库/<学科>.md | 整理好的题目：题干、选项、答案、解析、你当时的作答痕迹 |
+| 知识点/<学科>.json | 知识点树，题目靠它打标签、算掌握度 |
+| 图/ | 题目里的插图 |
+| 记录/作答.csv | 每次作答一行：对 / 半对 / 错、错因 |
+| 输出/ | 今日复习单、练习卷、刷题网页、学习报告 |
+| tiku.json | 年级、教材、学科、已学范围 |
+
+隐私：照片里的姓名、学号、学校不要整理进题库；分享刷题网页前先确认里面没有个人信息。
+版权：市售教辅、学校试卷整理出的题库只给自己用，不要公开上传。
+"""
+
+
+def cmd_check(a):
+    prj = Project(find_root(a.dir))
+    b = prj.bank()
+    probs = list(b["problems"])
+    if not b["trees"]:
+        probs.append("知识点/ 里还没有知识点树：题目没法打标签，推题和掌握度都用不了。")
+    for subj, t in b["trees"].items():
+        ids = [ch.get("id") for ch in t.get("tree", [])] + [k.get("id") for ch in t.get("tree", []) for k in ch.get("children", [])]
+        dup = sorted({i for i in ids if ids.count(i) > 1})
+        if dup:
+            probs.append("{} 知识点树编号重复：{}".format(subj, dup))
+    fp = defaultdict(list)
+    for q in b["Q"].values():
+        where = "{} {}（{} 第 {} 行）".format(q["subject"], q["id"], q["file"], q["line"])
+        if not q.get("题干"):
+            probs.append(where + "：没有题干")
+        if not q.get("答案"):
+            probs.append(where + "：没有答案（不会被推荐；可以让 AI 解答并标“（AI解答）”）")
+        if not q["kp_ids"]:
+            probs.append(where + "：没有挂上知识点" + ("，这些对不上：{}".format(q["kp_unknown"]) if q["kp_unknown"] else ""))
+        elif q["kp_unknown"]:
+            probs.append(where + "：这些知识点对不上树：{}".format(q["kp_unknown"]))
+        if "选" in q.get("题型", "") and len(q["options"]) < 2:
+            probs.append(where + "：题型是选择题但没解析出选项（选项要写成 A. … B. …）")
+        for f in q["figures"]:
+            if not os.path.exists(prj.p(f)):
+                probs.append(where + "：图片不存在 {}".format(f))
+        if len(q["_n"]) >= 12:
+            fp[q["_n"][:80]].append(q["id"])
+    for ids in fp.values():
+        if len(ids) > 1:
+            probs.append("疑似重复题：{}".format("、".join(ids)))
+    per = defaultdict(int)
+    for q in b["Q"].values():
+        per[q["subject"]] += 1
+    print("题库：{} 题（{}）".format(len(b["Q"]), "，".join("{} {}".format(k, v) for k, v in per.items()) or "空"))
+    print("知识点树：{}".format("，".join("{} {} 个点".format(s, sum(len(c.get("children", [])) for c in t.get("tree", []))) for s, t in b["trees"].items()) or "无"))
+    print("待复核：{} 题；AI 解答的答案：{} 题".format(sum(q["review"] for q in b["Q"].values()), sum(q["ai_answer"] for q in b["Q"].values())))
+    bad_log = [r for r in prj.log() if r.get("结果") not in RESULTS]
+    if bad_log:
+        probs.append("作答.csv 里有 {} 行结果不是 对/半对/错".format(len(bad_log)))
+    if probs:
+        print("\n发现 {} 个问题：".format(len(probs)))
+        for x in probs[:200]:
+            print("- " + x)
+        if len(probs) > 200:
+            print("- ……还有 {} 个".format(len(probs) - 200))
+    else:
+        print("\n格式检查全部通过。")
+
+
+def cmd_next_id(a):
+    prj = Project(find_root(a.dir))
+    pre = PREFIX.get(a.subject) or "Q"
+    nums = [int(m.group(1)) for q in prj.bank()["Q"] for m in [re.match(re.escape(pre) + r"-(\d+)$", q)] if m]
+    start = max(nums) + 1 if nums else 1
+    print("\n".join("{}-{:04d}".format(pre, start + i) for i in range(a.count)))
+
+
+def cmd_kp(a):
+    prj = Project(find_root(a.dir))
+    b = prj.bank()
+    subs = [a.subject] if a.subject else list(b["trees"])
+    for s in subs:
+        t = b["trees"].get(s)
+        if not t:
+            print("{}：没有知识点树".format(s))
+            continue
+        print("# {}知识点树（{}）".format(s, t.get("name", "")))
+        for ch in t.get("tree", []):
+            print("{} {}{}".format(ch["id"], ch["name"], "（{}）".format(ch["book"]) if ch.get("book") else ""))
+            for k in ch.get("children", []):
+                print("  {} {}".format(k["id"], k["name"]))
+
+
+def cmd_find(a):
+    prj = Project(find_root(a.dir))
+    b = prj.bank()
+    t = norm(a.text)
+    if len(t) < 6:
+        raise Fail("题干太短，多读几句再找")
+    grams = {t[i:i + 3] for i in range(len(t) - 2)}
+    pool = [q for q in b["Q"].values() if not a.subject or q["subject"] == a.subject]
+    short = sorted(pool, key=lambda q: -sum(g in q["_n"] for g in grams))[:60]
+
+    def cover(q):
+        m = difflib.SequenceMatcher(None, t, q["_n"][:1500], autojunk=False)
+        return sum(x.size for x in m.get_matching_blocks()) / len(t)
+    scored = sorted(((cover(q), q) for q in short), key=lambda x: -x[0])[:a.n]
+    if not scored or scored[0][0] < 0.5:
+        print("题库里没找到（最高相似度 {:.2f}）。按库外题处理：自己解答，记录时用 record - 结果 --subject 学科 --kp 知识点。".format(scored[0][0] if scored else 0))
+    for s, q in scored:
+        print("相似度 {:.2f}  {}  [{}] {}".format(s, q["id"], kp_label(b, q["kp_ids"]), brief(q)))
+    if scored and scored[0][0] >= 0.8:
+        print("\n最可能是 {}。用 show {} --answer 看答案和解析再批改。".format(scored[0][1]["id"], scored[0][1]["id"]))
+
+
+def cmd_show(a):
+    prj = Project(find_root(a.dir))
+    b = prj.bank()
+    for qid in a.ids:
+        q = b["Q"].get(qid)
+        if not q:
+            print("没有 {}".format(qid))
+            continue
+        print(q_markdown(q, b, with_answer=a.answer))
+        if a.answer and q.get("痕迹"):
+            print("**当时的痕迹**：" + q["痕迹"])
+        hist = [r for r in prj.log() if r.get("题号") == qid]
+        if hist:
+            print("作答记录：" + "；".join("{} {}{}".format(r["时间"][:10], r["结果"], " " + r["错因"] if r.get("错因") else "") for r in hist))
+        print()
+
+
+def cmd_record(a):
+    prj = Project(find_root(a.dir))
+    b = prj.bank()
+    if a.result not in RESULTS:
+        raise Fail("结果只能是：对 / 半对 / 错")
+    if a.error and a.error not in ERROR_TYPES:
+        raise Fail("错因从这些里选：{}".format("、".join(ERROR_TYPES)))
+    when = a.time or datetime.now().isoformat(sep=" ", timespec="seconds")
+    try:
+        parse_time(when)
+    except ValueError:
+        raise Fail("时间格式要像 2026-12-19 或 2026-12-19 20:30")
+    if a.qid != "-":
+        q = b["Q"].get(a.qid)
+        if not q:
+            raise Fail("题库里没有 {}。库外题用 “-” 当题号，再给 --subject 和 --kp。".format(a.qid))
+        kps = a.kp or q["kp_ids"]
+        subj = q["subject"]
+    else:
+        if not a.kp or not a.subject:
+            raise Fail("库外题要给 --subject 学科 和 --kp 知识点编号")
+        kps, subj = a.kp, a.subject
+    bad = [k for k in kps if k not in b["names"]]
+    if bad:
+        raise Fail("这些知识点不在树上：{}（用 kp {} 查编号）".format(bad, subj))
+    if not kps:
+        raise Fail("{} 没挂知识点，先在题库里补上“知识点”字段".format(a.qid))
+    prj.append_log([{"时间": when, "题号": "" if a.qid == "-" else a.qid, "学科": subj, "知识点": " ".join(kps), "结果": a.result,
+                     "错因": a.error or "", "备注": a.note or "", "方式": a.via}])
+    h = prj.history()
+    print("已记录：{} {} {}{}".format(when[:16], a.qid, a.result, " / " + a.error if a.error else ""))
+    for k in kps:
+        print("  {} {} → {}".format(k, b["names"][k], status_of(h.get(k, []))))
+
+
+def cmd_undo(a):
+    prj = Project(find_root(a.dir))
+    rows = prj.log()
+    if not rows:
+        raise Fail("还没有作答记录")
+    last = rows[-1]
+    os.remove(prj.log_path)
+    prj.append_log(rows[:-1])
+    print("已删除最后一条：{} {} {}".format(last["时间"], last.get("题号") or "库外题", last["结果"]))
+
+
+def cmd_progress(a):
+    prj = Project(find_root(a.dir))
+    b = prj.bank()
+    conf = prj.cfg.setdefault("已学", {})
+    if a.action == "show" or not a.subject:
+        for s in prj.subjects():
+            lr, explicit = prj.learned(s)
+            print("{}：{}（{} 个知识点）".format(s, "、".join(conf.get(s, [])) if explicit else "没设，按题库里出现过的知识点", len(lr)))
+        return
+    bad = [i for i in a.ids if i not in b["names"]]
+    if bad:
+        raise Fail("这些编号不在 {} 的知识点树上：{}".format(a.subject, bad))
+    cur = set(conf.get(a.subject, []))
+    cur = set(a.ids) if a.action == "set" else cur | set(a.ids) if a.action == "add" else cur - set(a.ids)
+    conf[a.subject] = sorted(cur, key=lambda x: [int(n) if n.isdigit() else n for n in re.findall(r"\d+|\D+", x)])
+    prj.save_cfg()
+    print("{} 已学：{}（{} 个知识点）".format(a.subject, "、".join(conf[a.subject]), len(prj.learned(a.subject)[0])))
+
+
+def mastery_md(prj, subj):
+    rows = [r for r in mastery_rows(prj, subj) if r["learned"]]
+    if not rows:
+        return "## {}\n还没有已学知识点。\n".format(subj)
+    cnt = defaultdict(int)
+    for r in rows:
+        cnt[r["status"]] += 1
+    lines = ["## {}".format(subj), "已学 {} 个知识点：会 {}，不稳 {}，不会 {}，未测 {}；今天该复习 {} 个。".format(
+        len(rows), cnt["会"], cnt["不稳"], cnt["不会"], cnt["未测"], sum(r["due"] for r in rows)), ""]
+    for st in ("不会", "不稳", "会"):
+        pts = [r for r in rows if r["status"] == st]
+        if pts:
+            lines.append("- **{}（{}）**：{}".format(st, len(pts), "、".join("{} {}".format(r["kp"], r["name"]) for r in pts)))
+    due = [r for r in rows if r["due"]]
+    if due:
+        lines.append("- **今天复习**：" + "、".join("{} {}（{}）".format(r["kp"], r["name"], r["why"]) for r in due))
+    return "\n".join(lines) + "\n"
+
+
+def cmd_mastery(a):
+    prj = Project(find_root(a.dir))
+    subs = [a.subject] if a.subject else prj.subjects()
+    text = "# 掌握度（{}）\n\n".format(date.today()) + "\n".join(mastery_md(prj, s) for s in subs)
+    print(text)
+    print("已保存：" + write_out(prj, "掌握度.md", text))
+
+
+def rec_text(prj, picks, subj, mode):
+    b = prj.bank()
+    lines = ["## {} · {}（{} 题）".format(subj, mode, len(picks))]
+    for i, (q, why) in enumerate(picks, 1):
+        lines += ["", q_markdown(q, b, idx=i), "", "> 推荐理由：" + why]
+    return "\n".join(lines)
+
+
+def short_note(got, want):
+    if got >= want:
+        return ""
+    return "\n\n> 只推出 {} 题（要 {} 题）：已学范围里没做过的题用完了，做对过的题不会重推。再拍些作业、试卷或练习册加进题库，或者试试提高模式。".format(got, want)
+
+
+def answer_text(prj, picks):
+    b = prj.bank()
+    return "\n\n".join(q_markdown(q, b, with_answer=True, idx=i) for i, (q, _) in enumerate(picks, 1))
+
+
+def cmd_recommend(a):
+    prj = Project(find_root(a.dir))
+    subs = [a.subject] if a.subject else [s for s in prj.subjects() if any(q["subject"] == s for q in prj.bank()["Q"].values())]
+    body, answers = [], []
+    for s in subs:
+        try:
+            picks, _ = recommend(prj, s, a.n, a.mode, a.chapter or "")
+        except Fail as e:
+            body.append("## {}\n{}".format(s, e))
+            continue
+        if not picks:
+            body.append("## {}\n没有可推的新题了：已学范围里的题都做过，或者都缺答案。".format(s))
+            continue
+        body.append(rec_text(prj, picks, s, a.mode) + short_note(len(picks), a.n))
+        answers.append("## {}\n\n{}".format(s, answer_text(prj, picks)))
+    text = "# 推荐练习（{}）\n\n> 先做完再看答案。做完把结果发给 AI，或在刷题网页里提交。\n\n".format(date.today()) + "\n\n".join(body)
+    print(text)
+    if a.save:
+        print("\n已保存：{}；答案另存：{}".format(write_out(prj, "推荐练习.md", text),
+                                           write_out(prj, "推荐练习_答案.md", "# 答案与解析\n\n" + "\n\n".join(answers))))
+
+
+def cmd_today(a):
+    prj = Project(find_root(a.dir))
+    b = prj.bank()
+    subs = [s for s in prj.subjects() if any(q["subject"] == s for q in b["Q"].values())]
+    parts, answers = ["# 今日复习单 · {}\n".format(date.today().strftime("%Y-%m-%d"))], []
+    total = 0
+    for s in subs:
+        try:
+            picks, st = recommend(prj, s, a.n, "日常")
+        except Fail as e:
+            parts.append("## {}\n{}\n".format(s, e))
+            continue
+        due = [r for r in mastery_rows(prj, s) if r["due"] and r["learned"]]
+        parts.append(mastery_md(prj, s))
+        if picks:
+            total += len(picks)
+            parts.append(rec_text(prj, picks, s, "今日练习") + short_note(len(picks), a.n))
+            answers.append("## {}\n\n{}".format(s, answer_text(prj, picks)))
+        elif not due:
+            parts.append("（{} 今天没有要做的题）".format(s))
+        parts.append("")
+    if not total:
+        parts.append("今天没有推荐题。可以拍新的作业/试卷来扩充题库。")
+    text = "\n".join(parts)
+    print(text)
+    print("\n已保存：{}；答案另存：{}".format(write_out(prj, "今日复习单.md", text),
+                                       write_out(prj, "今日复习单_答案.md", "# 今日复习单 · 答案\n\n" + "\n\n".join(answers))))
+
+
+def cmd_report(a):
+    prj = Project(find_root(a.dir))
+    b = prj.bank()
+    since = datetime.now() - timedelta(days=a.days)
+    rows = [r for r in prj.log() if parse_time(r["时间"]) >= since]
+    res, errs, wrong_kp, by_subj = defaultdict(int), defaultdict(int), defaultdict(int), defaultdict(lambda: defaultdict(int))
+    days = set()
+    for r in rows:
+        res[r["结果"]] += 1
+        by_subj[r.get("学科", "")][r["结果"]] += 1
+        days.add(r["时间"][:10])
+        if r["结果"] != "对":
+            errs[r.get("错因") or "未填"] += 1
+            for k in (r.get("知识点") or "").split():
+                wrong_kp[k] += 1
+    lines = ["# 学习报告：最近 {} 天（{} 至 {}）".format(a.days, since.strftime("%m-%d"), date.today().strftime("%m-%d")), "",
+             "共作答 {} 题，学习 {} 天：对 {}，半对 {}，错 {}。".format(len(rows), len(days), res["对"], res["半对"], res["错"]), ""]
+    for s, d in by_subj.items():
+        n = sum(d.values())
+        lines.append("- {}：{} 题，正确率 {:.0%}".format(s or "未分科", n, (d["对"] + 0.5 * d["半对"]) / n if n else 0))
+    if errs:
+        lines += ["", "**错因分布**：" + "，".join("{} {}".format(k, v) for k, v in sorted(errs.items(), key=lambda x: -x[1]))]
+    if wrong_kp:
+        lines += ["", "**错得最多的知识点**："]
+        for k, c in sorted(wrong_kp.items(), key=lambda x: -x[1])[:8]:
+            lines.append("- {} {}：错 {} 次".format(k, b["names"].get(k, ""), c))
+    lines += ["", "---", ""] + [mastery_md(prj, s) for s in prj.subjects()]
+    text = "\n".join(lines)
+    print(text)
+    print("已保存：" + write_out(prj, "学习报告.md", text))
+
+
+def cmd_import_log(a):
+    """把刷题网页导出的作答（每行：作答|时间|题号|结果|错因|备注）记进 作答.csv，重复的跳过。"""
+    prj = Project(find_root(a.dir))
+    b = prj.bank()
+    src = open(a.file, encoding="utf-8").read() if a.file and a.file != "-" else sys.stdin.read()
+    have = {(r["时间"][:16], r.get("题号", "")) for r in prj.log()}
+    rows, skipped, bad = [], 0, []
+    for line in src.splitlines():
+        line = line.strip()
+        if not line.startswith("作答|"):
+            continue
+        parts = (line.split("|") + [""] * 6)[:6]
+        _, t, qid, res, err, note = [x.strip() for x in parts]
+        q = b["Q"].get(qid)
+        if not q or res not in RESULTS:
+            bad.append(line)
+            continue
+        t = t.replace("T", " ")[:19]
+        if (t[:16], qid) in have:
+            skipped += 1
+            continue
+        have.add((t[:16], qid))
+        rows.append({"时间": t, "题号": qid, "学科": q["subject"], "知识点": " ".join(q["kp_ids"]), "结果": res,
+                     "错因": err if err in ERROR_TYPES else "", "备注": note, "方式": "刷题网页"})
+    prj.append_log(rows)
+    print("导入 {} 条，跳过重复 {} 条。".format(len(rows), skipped))
+    for x in bad:
+        print("没法导入（题号不存在或结果不对）：" + x)
+
+
+def cmd_crop(a):
+    """按比例坐标（0–1，左上角为原点）从原图裁出插图。模型估的坐标经常偏，裁完一定要打开看，不对就调整再裁。"""
+    try:
+        from PIL import Image
+    except ImportError:
+        raise Fail("没装 Pillow，裁不了图。可以让学生截图发来，或者先用整页图（见 references/build.md）。")
+    prj = Project(find_root(a.dir))
+    box = [float(x) for x in a.box]
+    if not all(0 <= x <= 1 for x in box) or box[0] >= box[2] or box[1] >= box[3]:
+        raise Fail("坐标要写成 左 上 右 下 四个 0–1 之间的比例，且 左<右、上<下")
+    im = Image.open(a.image)
+    w, h = im.size
+    pad = a.pad
+    x0, y0, x1, y1 = box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad
+    im = im.crop((int(max(0, x0) * w), int(max(0, y0) * h), int(min(1, x1) * w), int(min(1, y1) * h))).convert("RGB")
+    out = a.out if os.path.isabs(a.out) else prj.p(a.out)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    im.save(out, quality=90)
+    print("已裁出：{}（{}×{}）。打开看一眼，图注、刻度、字母都在框里才算好。".format(os.path.relpath(out, prj.root), im.size[0], im.size[1]))
+
+
+# ---------------------------------------------------------------- html outputs
+def _img_src(prj, f, embed):
+    path = prj.p(f)
+    if embed and os.path.exists(path):
+        import base64
+        ext = os.path.splitext(f)[1].lower().lstrip(".") or "png"
+        ext = "jpeg" if ext == "jpg" else ext
+        with open(path, "rb") as fh:
+            return "data:image/{};base64,{}".format(ext, base64.b64encode(fh.read()).decode())
+    return "../" + f.replace(os.sep, "/")
+
+
+def site_data(prj, embed, include_answers=True):
+    b = prj.bank()
+    subs = prj.subjects()
+    rec_ids = {}
+    for s in subs:
+        try:
+            picks, _ = recommend(prj, s, 10, "日常")
+            rec_ids[s] = [[q["id"], why] for q, why in picks]
+        except Fail:
+            rec_ids[s] = []
+    last = {}
+    for r in sorted(prj.log(), key=lambda r: r["时间"]):
+        if r.get("题号"):
+            last[r["题号"]] = r["结果"]
+    qs = []
+    for q in b["Q"].values():
+        qs.append({"id": q["id"], "s": q["subject"], "t": q.get("题型", ""), "src": q.get("来源", ""), "stem": q.get("题干", ""),
+                   "opt": q["options"], "ans": q.get("答案", "") if include_answers else "", "al": q["answer_letters"],
+                   "exp": q.get("解析", "") if include_answers else "", "kp": q["kp_ids"], "d": q["difficulty"],
+                   "fig": [_img_src(prj, f, embed) for f in q["figures"]], "last": last.get(q["id"], ""),
+                   "trace": q.get("痕迹", "")})
+    mast = {s: [{"kp": r["kp"], "name": r["name"], "st": r["status"], "due": r["due"], "n": r["n"], "q": r["questions"]}
+                for r in mastery_rows(prj, s) if r["learned"]] for s in subs}
+    return {"date": date.today().isoformat(), "subjects": subs, "names": b["names"], "questions": qs, "rec": rec_ids,
+            "mastery": mast, "errors": ERROR_TYPES, "title": prj.cfg.get("网页标题") or "我的题库"}
+
+
+def cmd_site(a):
+    prj = Project(find_root(a.dir))
+    with open(os.path.join(ASSETS, "site_template.html"), encoding="utf-8") as f:
+        tpl = f.read()
+    data = site_data(prj, a.embed)
+    blob = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+    out = tpl.replace("/*__DATA__*/null", blob)
+    name = a.out or "刷题网页.html"
+    path = write_out(prj, name, out)
+    print("已生成：{}（{} 题{}）".format(path, len(data["questions"]), "，图片已内嵌" if a.embed else ""))
+    print("用浏览器打开就能刷题；做完点“导出作答”，把复制的文字发给 AI，或者运行 import-log 记进作答记录。")
+    if not a.embed and any(q["fig"] for q in data["questions"]):
+        print("提示：网页引用了 图/ 里的图片，发给别人或传到手机前用 --embed 把图片打包进网页。")
+
+
+def cmd_paper(a):
+    prj = Project(find_root(a.dir))
+    b = prj.bank()
+    if a.ids:
+        picks = [(b["Q"][i], "") for i in a.ids if i in b["Q"]]
+        miss = [i for i in a.ids if i not in b["Q"]]
+        if miss:
+            print("这些题号不存在，已跳过：" + "、".join(miss))
+    else:
+        if not a.subject:
+            raise Fail("给题号，或者用 --subject 按推荐出卷")
+        picks, _ = recommend(prj, a.subject, a.n, a.mode)
+    if not picks:
+        raise Fail("没有可出的题")
+    title = a.title or "练习卷 · {}".format(date.today().strftime("%m月%d日"))
+
+    def esc(s):
+        return html.escape(s or "").replace("\n", "<br>")
+    items, keys = [], []
+    for i, (q, _) in enumerate(picks, 1):
+        figs = "".join('<img src="{}">'.format(_img_src(prj, f, True)) for f in q["figures"])
+        opts = "".join("<div class='o'>{}. {}</div>".format(k, esc(v)) for k, v in q["options"].items())
+        space = "" if q["options"] else "<div class='space'></div>"
+        items.append("<div class='q'><b>{}.</b> <span class='src'>{}</span> {}{}<div class='opts'>{}</div>{}</div>".format(
+            i, esc(q.get("来源", "")), esc(q.get("题干")), figs, opts, space))
+        keys.append("<div class='a'><b>{}. {}</b>　答案：{}<br>{}</div>".format(i, q["id"], esc(q.get("答案")), esc(q.get("解析"))))
+    doc = PAPER_HTML.format(title=html.escape(title), items="".join(items), keys="".join(keys))
+    name = "{}.html".format(re.sub(r"[\\/:*?\"<>| ·]+", "_", title))
+    print("已生成：{}（{} 题，最后一页是答案）。用浏览器打开 → 打印 → 存为 PDF。".format(write_out(prj, name, doc), len(picks)))
+
+
+PAPER_HTML = """<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8"><title>{title}</title>
+<script>window.MathJax={{tex:{{inlineMath:[['$','$']]}}}}</script>
+<script async src="https://cdn.bootcdn.net/ajax/libs/mathjax/3.2.2/es5/tex-mml-chtml.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js';document.head.appendChild(s)"></script>
+<style>body{{font:15px/1.7 "Songti SC","SimSun",serif;max-width:760px;margin:24px auto;padding:0 20px;color:#222}}
+h1{{text-align:center;font-size:22px}}.info{{text-align:center;color:#666;margin-bottom:18px}}.q{{margin:16px 0;break-inside:avoid}}
+.src{{color:#888;font-size:12px}}.opts{{display:grid;grid-template-columns:1fr 1fr;gap:2px 24px;margin-top:4px}}
+.space{{height:110px}}img{{max-width:60%;display:block;margin:6px 0}}.keys{{break-before:page}}.a{{margin:10px 0;font-size:14px}}
+@media print{{body{{margin:0}}}}</style></head><body><h1>{title}</h1><div class="info">姓名________　用时________　得分________</div>
+{items}<div class="keys"><h1>答案与解析</h1>{keys}</div></body></html>"""
+
+
+# ---------------------------------------------------------------- main
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="tiku.py", description="痕迹重构 · 个人题库工具")
+    ap.add_argument("--dir", help="题库文件夹（默认自动找含 tiku.json 的目录）")
+    sp = ap.add_subparsers(dest="cmd")
+
+    s = sp.add_parser("init", help="新建题库文件夹")
+    s.add_argument("folder")
+    s.add_argument("--subjects", default="", help="学科，逗号分隔，如 物理,地理")
+    s.add_argument("--grade", default="", help="年级，如 高二")
+    s.add_argument("--textbook", default="", help="教材版本，如 人教版")
+    s.set_defaults(fn=cmd_init)
+
+    sp.add_parser("check", help="检查题库格式、缺答案、知识点对不上、重复题").set_defaults(fn=cmd_check)
+
+    s = sp.add_parser("next-id", help="给新题分配题号")
+    s.add_argument("subject")
+    s.add_argument("-n", "--count", type=int, default=1)
+    s.set_defaults(fn=cmd_next_id)
+
+    s = sp.add_parser("kp", help="列出知识点树（打标签时查编号）")
+    s.add_argument("subject", nargs="?")
+    s.set_defaults(fn=cmd_kp)
+
+    s = sp.add_parser("find", help="用照片上读到的题干找原题")
+    s.add_argument("text")
+    s.add_argument("--subject")
+    s.add_argument("-n", type=int, default=3)
+    s.set_defaults(fn=cmd_find)
+
+    s = sp.add_parser("show", help="看题（--answer 带答案）")
+    s.add_argument("ids", nargs="+")
+    s.add_argument("--answer", action="store_true")
+    s.set_defaults(fn=cmd_show)
+
+    s = sp.add_parser("record", help="记一次作答")
+    s.add_argument("qid", help="题号；库外题写 -")
+    s.add_argument("result", help="对 / 半对 / 错")
+    s.add_argument("--error", help="错因：" + "、".join(ERROR_TYPES))
+    s.add_argument("--note", help="备注：错在哪一步、写了什么")
+    s.add_argument("--kp", nargs="*", help="知识点编号（库外题必填）")
+    s.add_argument("--subject", help="学科（库外题必填）")
+    s.add_argument("--time", help="作答时间，默认现在；补记旧试卷时写试卷日期")
+    s.add_argument("--via", default="批改", help="方式：批改 / 痕迹 / 自测 / 刷题网页")
+    s.set_defaults(fn=cmd_record)
+
+    sp.add_parser("undo", help="删掉最后一条作答记录").set_defaults(fn=cmd_undo)
+
+    s = sp.add_parser("progress", help="已学范围：progress 物理 add K1 K2 / set / remove / show")
+    s.add_argument("subject", nargs="?")
+    s.add_argument("action", nargs="?", default="show", choices=["add", "set", "remove", "show"])
+    s.add_argument("ids", nargs="*")
+    s.set_defaults(fn=cmd_progress)
+
+    s = sp.add_parser("mastery", help="掌握度")
+    s.add_argument("--subject")
+    s.set_defaults(fn=cmd_mastery)
+
+    s = sp.add_parser("recommend", help="推题（不带答案）")
+    s.add_argument("--subject")
+    s.add_argument("-n", type=int, default=10)
+    s.add_argument("--mode", default="日常", choices=["诊断", "日常", "提高"])
+    s.add_argument("--chapter", help="只推某一章，如 K11")
+    s.add_argument("--save", action="store_true", help="存到 输出/推荐练习.md，答案另存")
+    s.set_defaults(fn=cmd_recommend)
+
+    s = sp.add_parser("today", help="今日复习单（每科推题 + 到期复习），存到 输出/")
+    s.add_argument("-n", type=int, default=5, help="每科几题")
+    s.set_defaults(fn=cmd_today)
+
+    s = sp.add_parser("report", help="学习报告")
+    s.add_argument("--days", type=int, default=7)
+    s.set_defaults(fn=cmd_report)
+
+    s = sp.add_parser("site", help="生成离线刷题网页")
+    s.add_argument("--embed", action="store_true", help="把图片打包进网页（发给别人、传手机用）")
+    s.add_argument("--out", help="文件名，默认 刷题网页.html")
+    s.set_defaults(fn=cmd_site)
+
+    s = sp.add_parser("paper", help="出可打印的练习卷（答案在最后一页）")
+    s.add_argument("ids", nargs="*")
+    s.add_argument("--subject")
+    s.add_argument("-n", type=int, default=10)
+    s.add_argument("--mode", default="日常", choices=["诊断", "日常", "提高"])
+    s.add_argument("--title")
+    s.set_defaults(fn=cmd_paper)
+
+    s = sp.add_parser("crop", help="从原图按比例坐标裁插图（需要 Pillow）")
+    s.add_argument("image", help="原图路径")
+    s.add_argument("box", nargs=4, help="左 上 右 下，0–1 的比例")
+    s.add_argument("--out", required=True, help="保存到，如 图/WL-0001.jpg")
+    s.add_argument("--pad", type=float, default=0.01, help="四周多留的比例，默认 0.01")
+    s.set_defaults(fn=cmd_crop)
+
+    s = sp.add_parser("import-log", help="导入刷题网页导出的作答")
+    s.add_argument("file", nargs="?", help="文本文件；不给就从标准输入读")
+    s.set_defaults(fn=cmd_import_log)
+
+    a = ap.parse_args(argv)
+    if not getattr(a, "fn", None):
+        ap.print_help()
+        return 0
+    try:
+        a.fn(a)
+    except Fail as e:
+        print("出错：{}".format(e), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
