@@ -126,6 +126,10 @@ async function loadMeta() {
 function applySite() {
   const s = S.meta.site;
   document.documentElement.style.setProperty('--accent', s.accent || '#D97757');
+  // 换了主题色：红笔批注（下划线、圈、手写字）跟着变；默认橙色保持原样（含深色模式）
+  const rs = document.documentElement.style, custom = s.accent && s.accent.toUpperCase() !== '#D97757';
+  if (custom) { rs.setProperty('--pen', s.accent); rs.setProperty('--accent-ink', `color-mix(in srgb, ${s.accent} 80%, #000)`); }
+  else { rs.removeProperty('--pen'); rs.removeProperty('--accent-ink'); }
   $('#brand-name').textContent = s.title; $('#brand-name-m').textContent = s.title;
   document.title = s.title;
   const st = S.meta.stats;
