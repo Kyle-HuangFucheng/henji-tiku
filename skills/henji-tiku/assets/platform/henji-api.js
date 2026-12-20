@@ -529,6 +529,46 @@ img{max-width:60%;max-height:260px;display:block;margin:8px 0 0 1.4em}h2{font-si
   }
   window.__henjiCopy = copyText;
   window.__henjiAsk = (text, ctx) => copyText(`（来自痕迹重构平台${ctx ? '，' + ctx : ''}）\n${text}`);
+  // 豆包预览窗口会静默拦掉 confirm()（马上当“取消”返回）。先试原生的；瞬间返回 false 说明被拦了，就在页面里弹确认框
+  const nativeConfirm = window.confirm.bind(window);
+  window.__henjiConfirm = function (msg) {
+    const t0 = Date.now();
+    let ok = false;
+    try { ok = nativeConfirm(msg); } catch (e) { ok = false; }
+    if (ok || Date.now() - t0 > 60) return Promise.resolve(ok);
+    return new Promise(resolve => {
+      const box = document.createElement('div');
+      box.className = 'henji-ex';
+      box.innerHTML = `<div class="henji-ex-card" style="width:min(420px,100%)"><p style="white-space:pre-line;font-size:15px;color:var(--ink)"></p>
+        <div class="henji-ex-row"><span style="flex:1"></span><button class="btn ghost" data-x="no">取消</button><button class="btn primary" data-x="yes">确定</button></div></div>`;
+      box.querySelector('p').textContent = msg;
+      box.addEventListener('click', ev => {
+        const x = ev.target.dataset.x;
+        if (ev.target === box || x === 'no') { box.remove(); resolve(false); }
+        if (x === 'yes') { box.remove(); resolve(true); }
+      });
+      document.body.appendChild(box);
+      box.querySelector('[data-x=yes]').focus();
+    });
+  };
+
+  // 新窗口被拦（豆包预览里常见）时，卷子直接在页面里打开
+  window.__henjiShowPaper = function (html) {
+    const box = document.createElement('div');
+    box.className = 'henji-paper';
+    box.innerHTML = `<div class="henji-paper-bar"><b>练习卷</b><span style="flex:1"></span>
+<button class="btn sm" data-x="close">关闭</button></div>
+      <iframe title="练习卷"></iframe>
+      <div class="henji-paper-tip">点卷子右上角「打印 / 存成 PDF」。没反应的话，跟豆包说「把这几道题做成练习卷」，豆包会生成卷子文件给你下载。</div>`;
+    const fr = box.querySelector('iframe');
+    fr.srcdoc = html;
+    box.addEventListener('click', ev => {
+      const x = ev.target.dataset.x;
+      if (x === 'close') box.remove();
+    });
+    document.body.appendChild(box);
+  };
+
   window.__henjiOpenExport = function () {
     const e = exportText();
     const box = document.createElement('div');
@@ -542,7 +582,7 @@ img{max-width:60%;max-height:260px;display:block;margin:8px 0 0 1.4em}h2{font-si
       const x = ev.target.dataset.x;
       if (ev.target === box || x === 'close') box.remove();
       if (x === 'copy') copyText(e.text).then(() => { ev.target.textContent = '已复制'; });
-      if (x === 'clear' && confirm('确认豆包已经记好了？清空后这台设备上没交的作答就没了。')) { window.__henjiClear(); box.remove(); location.reload(); }
+      if (x === 'clear') window.__henjiConfirm('确认豆包已经记好了？清空后这台设备上没交的作答就没了。').then(ok => { if (ok) { window.__henjiClear(); box.remove(); location.reload(); } });
     });
     document.body.appendChild(box);
   };

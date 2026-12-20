@@ -151,7 +151,7 @@ async function setSubject(sj) {
   // 题目详情、知识点筛选是按学科的，切换后回到同一类页面的首页
   const keep = ['today', 'map', 'log', 'basket', 'quiz', 'mine', 'settings'];
   try { await loadMeta(); } catch (e) { fail(e); return; }
-  if (S.route === 'bank') { history.replaceState(null, '', '#/bank'); route(); } else if (keep.includes(S.route)) route(); else go('#/today');
+  if (S.route === 'bank') { setHash('#/bank', true); route(); } else if (keep.includes(S.route)) route(); else go('#/today');
 }
 function henjiBadge() { const n = window.__henjiPending ? window.__henjiPending() : 0; $$('.henji-n').forEach(el => { el.hidden = !n; el.textContent = n; }); }
 function renderNav() {
@@ -166,8 +166,24 @@ function renderNav() {
 }
 
 // ---------- 路由 ----------
+// 豆包等预览窗口会拦住页面里的链接跳转、改不了地址：当前页面记在内存里，能改地址栏时顺便同步（浏览器返回键照常用）
+let VHASH = location.hash;
+const VSTACK = [];
+const curHash = () => VHASH;
+function setHash(h, replace) {
+  if (!replace && h !== VHASH) VSTACK.push(VHASH);
+  VHASH = h;
+  try { history[replace ? 'replaceState' : 'pushState'](null, '', h); } catch (e) { /* 预览里不让改地址 */ }
+}
+function goBack() { const p = VSTACK.pop(); if (p == null) return go('#/bank'); VHASH = p; try { history.replaceState(null, '', p || '#/today'); } catch (e) { /* 同上 */ } closePop(); route(); }
+window.addEventListener('popstate', () => { if (location.hash !== VHASH) { VHASH = location.hash; closePop(); route(); } });
+window.addEventListener('click', e => {
+  const a = e.target.closest && e.target.closest('a[href^="#/"]');
+  if (!a || e.button || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  e.preventDefault(); go(a.getAttribute('href'));
+}, true);
 function parseHash() {
-  const h = location.hash.replace(/^#\/?/, '') || 'today';
+  const h = curHash().replace(/^#\/?/, '') || 'today';
   const [path, qs] = h.split('?');
   const parts = path.split('/');
   let params = {}, arg = parts.slice(1).join('/');
@@ -178,6 +194,7 @@ function parseHash() {
 const VIEWS = {};
 let renderSeq = 0;
 async function route(soft = false) {
+  if (window.__quizRouteCheck) window.__quizRouteCheck();
   const { name, arg, params } = parseHash();
   const view = VIEWS[name] || VIEWS.today;
   const changed = S.route !== name || S.arg !== arg;
@@ -200,8 +217,8 @@ async function route(soft = false) {
     main.innerHTML = `<div class="wrap"><div class="empty"><span class="hand">出了点小问题</span>${esc(e.message)}<div style="margin-top:14px"><button class="btn" onclick="route()">重试</button></div></div></div>`;
   }
 }
-window.addEventListener('hashchange', () => { closePop(); route(); });
-const go = (h) => { if (location.hash === h) route(); else location.hash = h; };
+window.addEventListener('hashchange', () => { if (location.hash !== VHASH) { VHASH = location.hash; closePop(); route(); } });
+const go = (h) => { setHash(h.replace(/^#?/, '#')); closePop(); route(); };
 
 // ---------- 题卡 ----------
 function optCols(opts) {
@@ -449,8 +466,8 @@ VIEWS.today = {
           <div class="small muted">会 ${s.mastered}<br>已学 ${s.learned}</div></div></div>
       </div>
       <div class="card composer-home">
-        <textarea id="home-ask" rows="2" placeholder="问问豆包：比如「${esc(SJ.hint)}」"></textarea>
-        <div class="row"><span class="small muted"><span class="spark sm" style="vertical-align:-3px"></span> 写下来点「问一下」，会复制好发给豆包的话</span><span class="spacer"></span><button class="btn sm accent" data-act="home-ask">${ic('send')}问一下</button></div>
+        <textarea id="home-ask" rows="2" placeholder="想让豆包帮你做什么？比如「${esc(SJ.hint)}」"></textarea>
+        <div class="row"><span class="small muted"><span class="spark sm" style="vertical-align:-3px"></span> 写好点「复制给豆包」，回到豆包的对话框粘贴发送：挑题、讲题、批改照片、换样式，豆包都能帮你</span><span class="spacer"></span><button class="btn sm accent" data-act="home-ask">${ic('send')}复制给豆包</button></div>
       </div>
       <div class="sugg">${SJ.sugg.map(t => `<button data-act="ask" data-v="${esc(t)}">${esc(t)}</button>`).join('')}</div>
       <div class="two" style="margin-top:8px">
@@ -521,7 +538,7 @@ function setBank(changes) {
   const p = { ...S.params, ...changes };
   for (const k of Object.keys(p)) if (!p[k]) delete p[k];
   const qs = bankQS(p);
-  history.replaceState(null, '', '#/bank' + (qs ? '?' + qs : ''));
+  setHash('#/bank' + (qs ? '?' + qs : ''), true);
   route();
 }
 VIEWS.bank = {
@@ -616,7 +633,7 @@ VIEWS.q = {
       ${(c.points || []).slice(0, 4).map(pt => `<p><b>${esc(pt.title)}</b>：${tex(pt.text)}</p>`).join('')}${(c.pitfalls || []).length ? `<p class="pit">易错：${c.pitfalls.map(esc).join('；')}</p>` : ''}
       <button class="btn sm ghost" data-act="card" data-v="${esc(c.id)}">看完整讲解</button></details>`).join('');
     return `<div class="wrap">
-      <div class="row" style="margin-bottom:14px"><button class="btn sm ghost" onclick="history.length>1?history.back():go('#/bank')">← 返回</button><span class="spacer"></span><span class="tag" style="font-family:var(--mono)">${esc(d.id)}</span></div>
+      <div class="row" style="margin-bottom:14px"><button class="btn sm ghost" onclick="goBack()">← 返回</button><span class="spacer"></span><span class="tag" style="font-family:var(--mono)">${esc(d.id)}</span></div>
       <div class="detail">
         <div>
           <article class="card q sheet" data-q="${esc(d.id)}">
@@ -1481,7 +1498,7 @@ async function aiSend() {
           scroll();
         } else if (ev.type === 'refresh') needRefresh = true;
         else if (ev.type === 'site') { await loadMeta(); reloadCustomCss(); toast('网站外观已更新'); }
-        else if (ev.type === 'navigate') { if (window.innerWidth <= 860) aiClose(); location.hash = ev.route.replace(/^#?/, '#'); }
+        else if (ev.type === 'navigate') { if (window.innerWidth <= 860) aiClose(); go(ev.route); }
         else if (ev.type === 'paper') toast(`卷子做好了：<a href="/papers/${encodeURIComponent(ev.file)}" target="_blank">打开 PDF</a>`, 6000);
         else if (ev.type === 'error') { if (!bot) newBot(); bot.classList.add('err'); txt += (txt ? '\n\n' : '') + '⚠︎ ' + ev.text; paint(); }
       }
@@ -1539,7 +1556,7 @@ document.addEventListener('click', async e => {
       case 'rec-cancel': $('.slot-rec', card).innerHTML = ''; return;
       case 'bank-f': return bankFilterPop(a, a.dataset.k);
       case 'bank-clear': return setBank({ [a.dataset.k]: '' });
-      case 'bank-reset': history.replaceState(null, '', '#/bank'); return route();
+      case 'bank-reset': setHash('#/bank', true); return route();
       case 'bank-sort': if (v === 'random') store.set('tiku-seed', Math.random().toString(36).slice(2, 8)); return setBank({ sort: v });
       case 'bank-more': return loadBank();
       case 'bank-addall': { const ids = S.bank.items.map(x => x.id); if (!ids.length) return; const r = await api('/api/basket', { method: 'POST', body: { op: 'add', ids } }); S.meta.basket = r.ids; renderNav(); toast(`已加入 ${ids.length} 题，练习篮共 ${r.ids.length} 题 <a href="#/basket">去组卷</a>`); $$('[data-act=q-bask]').forEach(b => { b.classList.add('on'); b.innerHTML = ic('check'); }); return; }
@@ -1566,8 +1583,8 @@ document.addEventListener('click', async e => {
       case 'map-view': store.set('tiku-map-view', v); return route();
       case 'bk-up': case 'bk-down': { const it = a.closest('.bk-item'); const sib = act === 'bk-up' ? it.previousElementSibling : it.nextElementSibling; if (!sib) return; act === 'bk-up' ? it.parentNode.insertBefore(it, sib) : it.parentNode.insertBefore(sib, it); return saveOrder(); }
       case 'bk-rm': { const it = a.closest('.bk-item'); await api('/api/basket', { method: 'POST', body: { op: 'remove', ids: [it.dataset.q] } }); return route(true); }
-      case 'bk-clear': if (confirm('清空练习篮？')) { await api('/api/basket', { method: 'POST', body: { op: 'clear' } }); route(true); } return;
-      case 'demo-reset': if (confirm('清空这台设备上的数据（没交给豆包的作答、收藏、练习篮、在线答题）？')) { window.__demoReset(); location.reload(); } return;
+      case 'bk-clear': if (await window.__henjiConfirm('清空练习篮？')) { await api('/api/basket', { method: 'POST', body: { op: 'clear' } }); route(true); } return;
+      case 'demo-reset': if (await window.__henjiConfirm('清空这台设备上的数据（没交给豆包的作答、收藏、练习篮、在线答题）？')) { window.__demoReset(); location.reload(); } return;
       case 'henji-export': return window.__henjiOpenExport();
       case 'pp-ans': { const on = !a.classList.contains('on'); a.classList.toggle('on', on); store.set('tiku-pp-ans', on); return; }
       case 'pp-make': {
@@ -1575,14 +1592,14 @@ document.addEventListener('click', async e => {
         const w = window.open('', '_blank');
         try {
           const r = await api('/api/paper', { method: 'POST', body: { title: $('#pp-title').value, with_answers: store.get('tiku-pp-ans', false) } });
-          if (w) { w.document.open(); w.document.write(r.html); w.document.close(); }
-          toast(r.error ? esc(r.error) : '卷子做好了，已在新窗口打开');
+          if (w) { w.document.open(); w.document.write(r.html); w.document.close(); } else if (r.html) window.__henjiShowPaper(r.html);
+          toast(r.error ? esc(r.error) : (w ? '卷子做好了，已在新窗口打开' : '卷子做好了'));
           route(true);
         } catch (err) { if (w) w.close(); throw err; }
         return;
       }
       case 'pp-reuse': { const r = await api('/api/basket', { method: 'POST', body: { op: 'add', ids: v.split(',') } }); S.meta.basket = r.ids; toast('已放回练习篮'); return route(true); }
-      case 'log-del': if (confirm('删除这条作答记录？')) { await api('/api/attempt/' + v, { method: 'DELETE' }); toast('已删除'); route(true); softMeta(); } return;
+      case 'log-del': if (await window.__henjiConfirm('删除这条作答记录？')) { await api('/api/attempt/' + v, { method: 'DELETE' }); toast('已删除'); route(true); softMeta(); } return;
       case 'sw': $('[name=accent]').value = v; document.documentElement.style.setProperty('--accent', v); return;
       case 'site-save': {
         const g = n => $(`[name=${n}]`).value;
@@ -1593,14 +1610,14 @@ document.addEventListener('click', async e => {
       case 'theme-toggle': return themeToggle();
       case 'map-theme': return themeToggle();
       case 'cfg-model': { await api('/api/config', { method: 'POST', body: { model: $('#cfg-model').value } }); toast('模型已切换'); return loadMeta(); }
-      case 'cfg-pin': if (confirm('换一个访问码？已登录的手机、平板要重新输入。')) { await api('/api/config', { method: 'POST', body: { new_pin: true } }); route(true); } return;
+      case 'cfg-pin': if (await window.__henjiConfirm('换一个访问码？已登录的手机、平板要重新输入。')) { await api('/api/config', { method: 'POST', body: { new_pin: true } }); route(true); } return;
       case 'ai-open': return S.ai.open ? aiClose() : aiOpen();
       case 'ai-close': return aiClose();
       case 'ai-send': return aiSend();
       case 'ai-new': S.ai.cid = null; store.set('tiku-ai-cid', null); $('#ai-body').innerHTML = aiHello(); $('.ai-hist') && $('.ai-hist').remove(); return $('#ai-in').focus();
       case 'ai-hist': return aiHistory();
       case 'ai-pick': $('.ai-hist').remove(); return aiLoad(+v);
-      case 'ai-del': if (confirm('删除这段对话？')) { await api('/api/chats/' + v, { method: 'DELETE' }); if (+v === S.ai.cid) { S.ai.cid = null; store.set('tiku-ai-cid', null); $('#ai-body').innerHTML = aiHello(); } $('.ai-hist').remove(); aiHistory(); } return;
+      case 'ai-del': if (await window.__henjiConfirm('删除这段对话？')) { await api('/api/chats/' + v, { method: 'DELETE' }); if (+v === S.ai.cid) { S.ai.cid = null; store.set('tiku-ai-cid', null); $('#ai-body').innerHTML = aiHello(); } $('.ai-hist').remove(); aiHistory(); } return;
       case 'ai-think': S.ai.thinking = !S.ai.thinking; store.set('tiku-think', S.ai.thinking); a.classList.toggle('on', S.ai.thinking); return;
     }
   } catch (err) { fail(err); }

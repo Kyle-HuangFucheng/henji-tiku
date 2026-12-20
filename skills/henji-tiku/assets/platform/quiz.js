@@ -283,7 +283,7 @@ async function quizSubmit() {
   quizLeave();
   if (z.ink && z.ink.dirty) await quizInkFlush();
   const miss = z.d.qids.map((id, i) => hasAns(z.d.answers[id], z.qs[id]) ? 0 : i + 1).filter(Boolean);
-  if (!confirm(miss.length ? `还有第 ${miss.join('、')} 题没作答，确定交卷？\n没作答的题不会记进学习记录。` : '确定交卷？交卷后不能再改答案。')) return;
+  if (!await window.__henjiConfirm(miss.length ? `还有第 ${miss.join('、')} 题没作答，确定交卷？\n没作答的题不会记进学习记录。` : '确定交卷？交卷后不能再改答案。')) return;
   await Promise.all(z.d.qids.map(id => quizSave(id)));
   const r = await api(`/api/quiz/${z.id}/submit`, { method: 'POST', body: {} });
   quizStop();
@@ -428,7 +428,7 @@ VIEWS.quiz = {
 };
 
 // 离开答题页、切到后台时把当前这题存好
-window.addEventListener('hashchange', () => { if (S.quiz && !location.hash.startsWith('#/quiz/' + S.quiz.id)) { quizLeave(); quizStop(); } });
+window.__quizRouteCheck = () => { if (S.quiz && !curHash().startsWith('#/quiz/' + S.quiz.id)) { quizLeave(); quizStop(); } };
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && S.quiz) quizLeave(); });
 document.addEventListener('keydown', e => {
   if (!S.quiz || S.route !== 'quiz' || /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '') || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -476,11 +476,11 @@ async function quizAct(act, v, a) {
       return;
     }
     case 'qz-undo': if (z.ink && z.ink.st.s.length) { z.ink.st.s.pop(); quizInkDraw(); z.ink.dirty = true; clearTimeout(z.ink.t); z.ink.t = setTimeout(quizInkFlush, 1000); quizDots(); } return;
-    case 'qz-clear': if (z.ink && z.ink.st.s.length && confirm('清空这页手写？')) { z.ink.st.s = []; quizInkDraw(); z.ink.dirty = true; quizInkFlush(); quizDots(); } return;
+    case 'qz-clear': if (z.ink && z.ink.st.s.length && await window.__henjiConfirm('清空这页手写？')) { z.ink.st.s = []; quizInkDraw(); z.ink.dirty = true; quizInkFlush(); quizDots(); } return;
     case 'qz-longer': if (z.ink) { z.ink.st.h = Math.min(4000, z.ink.st.h + 500); z.ink.fit(); quizSaveSoon(quizQ(z.cur).id); } return;
     case 'qz-img-rm': { const q = quizQ(z.cur), ans = quizAns(q.id); ans.images.splice(+v, 1); quizPhotos(); quizDots(); return quizSave(q.id); }
     case 'qz-del': {
-      if (!confirm('删除这套答卷？已经记进学习记录的对错不会删除。')) return;
+      if (!await window.__henjiConfirm('删除这套答卷？已经记进学习记录的对错不会删除。')) return;
       await api('/api/quiz/' + v, { method: 'DELETE' });
       quizStop(); S.quiz = null; S.quizRes = null;
       return go('#/quiz');
