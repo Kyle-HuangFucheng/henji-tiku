@@ -37,7 +37,13 @@
   S.basket = S.basket.filter(i => D.questions.some(q => q.id === i));
   const STROKES = {}; // 手写笔迹很大，只留在内存里
   const UP = {}; // 上传的图片（data URL），只留在内存里
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* 隐私模式或存满 */ } };
+  let warned = false;
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {
+    if (!warned && typeof toast === 'function') {
+      warned = true;
+      toast('当前预览无法保存，请在关闭前点「交给豆包」复制记录并发回项目。', 6500);
+    }
+  } };
   const bump = site => { S.rev++; if (site) S.siteRev++; save(); };
   window.__up = n => UP[n] || '';
   window.__demoReset = () => { try { localStorage.removeItem(KEY); } catch (e) { /* 忽略 */ } };
@@ -291,7 +297,7 @@
       kps: c.kps.map(k => Object.assign({ id: k.id, name: k.name, gk: k.gk, count: k.count, learned: lr.has(k.id), card: k.card }, st[k.id] || { status: '未测' })) }));
     return { site: site(), tree, subject: CUR, subjects: D.subjects.map(x => ({ id: x.id, count: x.count })), books: sub().books, types: D.types,
       origins: sub().origins, materials: sub().materials, errors: D.errors, stats: stats(), basket: S.basket.slice(), rev: S.rev,
-      ai: { enabled: false, model: '' }, local: false, lan: [], pin: null, sync_file: '', study_dir: '' };
+      local: false, lan: [], pin: null, sync_file: '', study_dir: '' };
   }
 
   // ---------- 出卷：生成一页可打印的网页 ----------
@@ -368,8 +374,6 @@ img{max-width:60%;max-height:260px;display:block;margin:8px 0 0 1.4em}h2{font-si
     if (path === '/api/rev') return { rev: S.rev, site: S.siteRev };
     if (path === '/api/meta') return meta();
     if (path === '/api/questions') return list(p);
-    if (path === '/api/questions/new') bad('加题请跟豆包说：拍照发给它“整理进题库”，或者直接把题目发给它');
-    if ((m = path.match(/^\/api\/q\/(.+)\/edit$/))) bad('改题请跟豆包说，比如“' + decodeURIComponent(m[1]) + ' 的答案应该是 B”');
     if ((m = path.match(/^\/api\/q\/(.+)$/))) return one(decodeURIComponent(m[1]));
     if (path === '/api/attempt') {
       const r = record(body.result || '', body.qid || '', body.error_type || '', body.note || '', { kp: body.kp, source: body.source, minutes: body.minutes, day: body.day });
@@ -428,7 +432,6 @@ img{max-width:60%;max-height:260px;display:block;margin:8px 0 0 1.4em}h2{font-si
       bump(true);
       return site();
     }
-    if (path === '/api/config') bad('这一项跟豆包说就行');
     if (path === '/api/mine') return { subjects: {}, docs: [], packs: [] };
     if (path === '/api/guide') return { title: '', md: '' };
     if (path === '/api/upload') {
@@ -438,8 +441,6 @@ img{max-width:60%;max-height:260px;display:block;margin:8px 0 0 1.4em}h2{font-si
       UP[name] = data;
       return { name, url: data };
     }
-    if (path === '/api/chats') return method === 'GET' ? { chats: [] } : bad('请把问题复制给豆包');
-    if ((m = path.match(/^\/api\/chats\/\d+$/))) return method === 'GET' ? { messages: [] } : { ok: true };
     if ((m = path.match(/^\/api\/kpcard\/(.+)$/))) { const c = D.cards[decodeURIComponent(m[1])]; if (!c) throw new HttpError(404, '这个知识点还没有讲解卡片'); return c; }
     if (path === '/api/quiz') {
       if (method === 'GET') return { quizzes: S.quizzes.slice().reverse().slice(0, 40).map(quizBrief) };
@@ -451,7 +452,7 @@ img{max-width:60%;max-height:260px;display:block;margin:8px 0 0 1.4em}h2{font-si
       S.quizzes.push(z); bump();
       return { id: z.id };
     }
-    if ((m = path.match(/^\/api\/quiz\/(\d+)(?:\/(answer|submit|grade|result))?$/))) {
+    if ((m = path.match(/^\/api\/quiz\/(\d+)(?:\/(answer|submit|result))?$/))) {
       const z = quizGet(+m[1]);
       if (!m[2]) {
         if (method === 'DELETE') { S.quizzes = S.quizzes.filter(x => x.id !== +m[1]); bump(); return { ok: true }; }
@@ -480,9 +481,8 @@ img{max-width:60%;max-height:260px;display:block;margin:8px 0 0 1.4em}h2{font-si
           pending.push(qid);
         }
         bump();
-        return { pending, ai: false, quiz: quizView(z) };
+        return { pending, quiz: quizView(z) };
       }
-      if (m[2] === 'grade') throw new HttpError(502, '大题请自己判对错；拿不准就点「问问豆包」，把题号和你的答案复制给豆包批改');
       if (m[2] === 'result') return { result: quizSetResult(z, String(body.qid || ''), body.result || '', body.error_type || '', null, 'self') };
     }
     throw new HttpError(404, '这个功能在豆包版里不可用，可以直接跟豆包说');
@@ -522,13 +522,17 @@ img{max-width:60%;max-height:260px;display:block;margin:8px 0 0 1.4em}h2{font-si
   }
   window.__henjiPending = () => { const e = exportText(); return e.n + e.extra; };
   window.__henjiClear = () => { S.attempts = []; S.learned = D.learned.slice(); S.site = {}; bump(true); };
-  function copyText(t) {
-    const fallback = () => { const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e) { /* 忽略 */ } ta.remove(); };
-    try { if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(t).catch(fallback); } catch (e) { /* 忽略 */ }
-    fallback(); return Promise.resolve();
+  async function copyText(ta) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(ta.value);
+        return true;
+      }
+    } catch (e) { /* 预览可能拒绝剪贴板权限 */ }
+    ta.focus();
+    ta.select();
+    try { return document.execCommand('copy'); } catch (e) { return false; }
   }
-  window.__henjiCopy = copyText;
-  window.__henjiAsk = (text, ctx) => copyText(`（来自痕迹重构平台${ctx ? '，' + ctx : ''}）\n${text}`);
   // 豆包预览窗口会静默拦掉 confirm()（马上当“取消”返回）。先试原生的；瞬间返回 false 说明被拦了，就在页面里弹确认框
   const nativeConfirm = window.confirm.bind(window);
   window.__henjiConfirm = function (msg) {
@@ -574,14 +578,17 @@ img{max-width:60%;max-height:260px;display:block;margin:8px 0 0 1.4em}h2{font-si
     const box = document.createElement('div');
     box.className = 'henji-ex';
     box.innerHTML = `<div class="henji-ex-card"><h3>交给豆包</h3>
-      <p>${e.n ? `这台设备上有 <b>${e.n}</b> 条新作答` : '没有新作答'}${e.extra ? '，还有改过的已学范围 / 外观' : ''}。复制下面的文字，回到豆包（题库所在的项目）粘贴发送，说“记录这些作答”。豆包记好、重新生成平台以后，这里会自动清掉。</p>
-      <textarea readonly></textarea>
+      <p>${e.n ? `有 <b>${e.n}</b> 条新作答。` : '没有新作答。'}${e.extra ? '另有已学范围或外观改动。' : ''}
+      ${e.text ? '复制下方文字，回到豆包工作，在建库的同一个项目里粘贴发送，告诉它「记录这些作答，重新生成平台」。打开新版核对后再关闭本页。' : '做完题先点「记录对错」，或在在线答题中交卷并自评。'}</p>
+      <textarea aria-label="待交记录" readonly></textarea>
       <div class="henji-ex-row"><button class="btn primary" data-x="copy">复制</button><button class="btn ghost" data-x="clear">已经交过了，清空</button><span style="flex:1"></span><button class="btn ghost" data-x="close">关闭</button></div></div>`;
-    box.querySelector('textarea').value = e.text || '（没有要交的内容）';
+    const ta = box.querySelector('textarea');
+    ta.value = e.text;
+    if (!e.text) ta.hidden = box.querySelector('[data-x=copy]').hidden = box.querySelector('[data-x=clear]').hidden = true;
     box.addEventListener('click', ev => {
       const x = ev.target.dataset.x;
       if (ev.target === box || x === 'close') box.remove();
-      if (x === 'copy') copyText(e.text).then(() => { ev.target.textContent = '已复制'; });
+      if (x === 'copy') copyText(ta).then(ok => { ev.target.textContent = ok ? '已复制，请粘回项目' : '请手动复制选中的文字'; });
       if (x === 'clear') window.__henjiConfirm('确认豆包已经记好了？清空后这台设备上没交的作答就没了。').then(ok => { if (ok) { window.__henjiClear(); box.remove(); location.reload(); } });
     });
     document.body.appendChild(box);

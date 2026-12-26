@@ -1,4 +1,4 @@
-// ---------- 在线答题：一题一页，选择题点选项，其余题手写（Apple Pencil）、拍照或打字；交卷后选择题自动判，其余豆包批改 ----------
+// 在线答题：选择题自动判分，其他题对照答案自评。手写与照片仅保留在当前预览。
 'use strict';
 
 const QZ_IC = {
@@ -27,9 +27,9 @@ async function quizListHTML() {
       <button class="icon-btn" data-act="qz-del" data-v="${z.id}" title="删除">${ic('trash')}</button></div>`;
   }).join('');
   return `<div class="wrap narrow">
-    <div class="page-head"><div><div class="eyebrow">点选项、手写、拍照都能交卷，交卷后自动批改并记进学习记录</div><h1 class="title">在线答题</h1></div>
+    <div class="page-head"><div><div class="eyebrow">选择题自动判分，大题对照解析自评。手写和照片仅在当前预览中可用。</div><h1 class="title">在线答题</h1></div>
       <div class="row"><a class="btn sm" href="#/basket">${ic('basket')}从练习篮出一套</a></div></div>
-    ${rows || `<div class="empty card"><span class="hand">还没有答过卷</span>在练习篮里点「在线答题」，或者让豆包推荐几道题后点「在线做这几题」。</div>`}
+    ${rows || `<div class="empty card"><span class="hand">还没有答过卷</span>在练习篮里点「在线答题」。</div>`}
   </div>`;
 }
 
@@ -96,7 +96,7 @@ function quizShow(i) {
       ${ch ? '' : `<div class="qz-pane" data-pane="photo" ${tab === 'photo' ? '' : 'hidden'}>
         <div class="qz-photos" id="qz-photos"></div>
         <label class="btn"><input type="file" accept="image/*" multiple hidden id="qz-file">${ic('camera')}拍照或选图片</label>
-        <span class="tag">在纸上写好，拍清楚整道题的过程，可以传多张</span>
+        <span class="tag">照片只在本次预览中可见，批改请另发到豆包项目</span>
       </div>
       <div class="qz-pane" data-pane="text" ${tab === 'text' ? '' : 'hidden'}>
         <textarea class="textarea ruled qz-text" id="qz-text" placeholder="写出过程和结果，公式可以用 $...$，例如 $E=U+Ir$">${esc(a.text || '')}</textarea>
@@ -151,7 +151,7 @@ async function quizAddPhotos(id, files) {
   for (const f of files.slice(0, 6)) {
     if ((a.images || []).length >= 6) { toast('一道题最多 6 张照片'); break; }
     try {
-      toast('正在上传照片…', 1200);
+      toast('正在读取照片…', 1200);
       const r = await api('/api/upload', { method: 'POST', body: { data: await downscale(f, 2000) } });
       (a.images = a.images || []).push(r.name);
       quizPhotos(); quizDots();
@@ -260,7 +260,7 @@ async function quizInkFlush() {
   ink.dirty = false; clearTimeout(ink.t);
   const a = ink.a, q = quizQ(z.cur), st = ink.st;
   const drawn = st.s.some(s => s.c !== 'e');
-  if (isChoice(q)) { a.ink = ''; quizSave(q.id); const el = $('#qz-ink-st'); if (el) el.textContent = '草稿已保存'; return; }
+  if (isChoice(q)) { a.ink = ''; quizSave(q.id); const el = $('#qz-ink-st'); if (el) el.textContent = '已暂存于本页'; return; }
   if (!drawn) { a.ink = ''; quizSave(q.id); const el = $('#qz-ink-st'); if (el) el.textContent = ''; return; }
   // 裁到写过的范围（下边留一点），宽度固定 1400px
   let maxY = 0; for (const s of st.s) for (let i = 1; i < s.p.length; i += 3) maxY = Math.max(maxY, s.p[i]);
@@ -273,7 +273,7 @@ async function quizInkFlush() {
     const r = await api('/api/upload', { method: 'POST', body: { data: c.toDataURL('image/png') } });
     a.ink = r.name;
     await quizSave(q.id);
-    const el = $('#qz-ink-st'); if (el && S.quiz && quizQ(S.quiz.cur) === q) el.textContent = '已保存';
+    const el = $('#qz-ink-st'); if (el && S.quiz && quizQ(S.quiz.cur) === q) el.textContent = '已暂存于本页';
   } catch (e) { ink.dirty = true; const el = $('#qz-ink-st'); if (el) el.textContent = '没保存上'; }
 }
 
@@ -285,9 +285,9 @@ async function quizSubmit() {
   const miss = z.d.qids.map((id, i) => hasAns(z.d.answers[id], z.qs[id]) ? 0 : i + 1).filter(Boolean);
   if (!await window.__henjiConfirm(miss.length ? `还有第 ${miss.join('、')} 题没作答，确定交卷？\n没作答的题不会记进学习记录。` : '确定交卷？交卷后不能再改答案。')) return;
   await Promise.all(z.d.qids.map(id => quizSave(id)));
-  const r = await api(`/api/quiz/${z.id}/submit`, { method: 'POST', body: {} });
+  await api(`/api/quiz/${z.id}/submit`, { method: 'POST', body: {} });
   quizStop();
-  S.quiz = null; S.quizPending = { id: z.id, ids: r.pending, ai: r.ai };
+  S.quiz = null; henjiBadge();
   route();
 }
 function quizStop() {
@@ -312,7 +312,8 @@ function quizResultHTML(d) {
         <div class="row small" id="qz-sum-row"><span>${mark('对')} ${cnt('对')}</span><span>${mark('半对')} ${cnt('半对')}</span><span>${mark('错')} ${cnt('错')}</span><span class="muted">未作答 ${unans}</span></div></div>
       <div class="qz-big"><b id="qz-score">${+score.toFixed(1)}</b><span>/ ${n}</span><div class="hand">${score >= n * .85 ? '漂亮！' : score >= n * .6 ? '不错，把错题弄懂' : '别灰心，错题就是提分点'}</div></div>
       <div class="qz-sum-acts">${wrong.length ? `<button class="btn sm primary" data-act="qz-redo" data-v="${esc(wrong.join(','))}">错题再做一遍（${wrong.length}）</button><button class="btn sm" data-act="qz-wrong-bk" data-v="${esc(wrong.join(','))}">错题放进练习篮</button>` : ''}
-        <button class="btn sm" data-act="ask" data-v="${esc(`我刚做完在线答题「${d.title}」，帮我分析一下这次的错题和该补的知识点。`)}"><span class="spark sm"></span>让豆包总结</button></div>
+        <button class="btn sm" data-act="henji-export">交给豆包</button></div>
+      <div class="small muted">大题先对照解析自评。想请豆包批改，请把题号和作答照片发到原项目。「交给豆包」只导出记录，不包含手写、照片或解题过程。</div>
     </div>
     ${d.qids.map((id, i) => qs[id] ? quizResCard(d, qs[id], i) : '').join('')}
   </div>`;
@@ -331,27 +332,25 @@ function quizResCard(d, q, i) {
     ${q.figures.length ? `<div class="q-figs">${q.figures.map(f => `<img loading="lazy" src="${esc(f)}" alt="题图" data-zoom>`).join('')}</div>` : ''}
     ${opts}
     ${ch ? (a.choice ? '' : '<div class="muted small" style="margin-top:8px">没有选</div>') : `<div class="qz-lab">我的作答</div>${mine}`}
-    <div class="qz-comment">${r && r.comment ? `<div class="qz-lab"><span class="spark sm"></span>豆包批注</div><div class="md">${md(r.comment)}</div>` : ''}</div>
+    ${r && r.comment ? `<div class="qz-comment md">${md(r.comment)}</div>` : ''}
     <details class="qz-key" ${r && r.result !== '对' ? 'open' : ''}><summary>${ic('eye')}答案与解析</summary>${ansHTML(q)}</details>
     <div class="qz-judge">${quizJudge(q, r, a)}</div>
     <div class="q-foot"><div class="kps">${q.kp.map(k => `<a class="chip" href="#/bank?kp=${encodeURIComponent(k.id)}">${esc(k.id)} ${esc(k.name)}</a>`).join('')}</div><div class="acts">
-      <button class="icon-btn" data-act="q-ai" title="问豆包"><span class="spark sm"></span></button>
       <a class="icon-btn" href="#/q/${encodeURIComponent(q.id)}" title="详情">${ic('arrow')}</a></div></div>
   </article>`;
 }
 function quizVerdict(d, q) {
   const r = d.results[q.id], a = d.answers[q.id] || {};
-  if (r) return `${mark(r.result, true)}<span class="tag">${{ auto: '自动判', ai: '豆包批', self: '自己判' }[r.by] || ''}${r.error_type ? ' · ' + esc(r.error_type) : ''}</span>`;
+  if (r) return `${mark(r.result, true)}<span class="tag">${{ auto: '自动判', self: '自己判' }[r.by] || ''}${r.error_type ? ' · ' + esc(r.error_type) : ''}</span>`;
   if (!hasAns(a, q)) return '<span class="tag">未作答</span>';
-  if (S.quizGrading && S.quizGrading.has(q.id)) return '<span class="tag qz-busy"><span class="spark sm spin"></span>豆包批改中…</span>';
-  return '<span class="tag warn">待批改</span>';
+  return '<span class="tag warn">待自评</span>';
 }
 function quizJudge(q, r, a) {
   const cur = r ? r.result : '';
   return `<span class="small muted">${r ? '判得不对？改一下：' : hasAns(a, q) ? '自己判：' : '没作答，也可以记一下：'}</span>
     ${['对', '半对', '错'].map(k => `<button class="chip ${cur === k ? 'on' : ''}" data-act="qz-res" data-v="${k}">${k}</button>`).join('')}
     ${r && r.result !== '对' ? `<select class="qz-err" data-act="qz-err" aria-label="错因">${S.meta.errors.map(e => `<option ${r.error_type === e ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select>` : ''}
-    ${!isChoice(q) && hasAns(a) ? `<button class="btn sm ghost" data-act="qz-regrade">${r && r.by === 'ai' ? '让豆包重批' : '让豆包批改'}</button>` : ''}`;
+    ${!r && hasAns(a) ? `<span class="small muted">请对照解析自评，或回到原项目发送题号 ${esc(q.id)} 和作答过程。</span>` : ''}`;
 }
 function quizRefreshCard(d, qid) {
   const q = (S.quizRes.qs || {})[qid], el = $(`.qz-r[data-q="${CSS.escape(qid)}"]`); if (!q || !el) return;
@@ -367,32 +366,6 @@ function quizRefreshCard(d, qid) {
   const row = $('#qz-sum-row'); if (row) row.innerHTML = `<span>${mark('对')} ${cnt('对')}</span><span>${mark('半对')} ${cnt('半对')}</span><span>${mark('错')} ${cnt('错')}</span><span class="muted">未作答 ${d.qids.filter(id => !hasAns(d.answers[id], S.quizRes.qs[id])).length}</span>`;
   void n;
 }
-// 并行批改（最多同时 3 题），每批完一题就更新那张卡片
-async function quizGradeAll(d, ids) {
-  S.quizGrading = S.quizGrading || new Set();
-  const todo = ids.filter(id => !S.quizGrading.has(id));
-  todo.forEach(id => S.quizGrading.add(id));
-  todo.forEach(id => quizRefreshCard(d, id));
-  let k = 0;
-  const worker = async () => {
-    while (k < todo.length) {
-      const id = todo[k++];
-      try {
-        const r = await api(`/api/quiz/${d.id}/grade`, { method: 'POST', body: { qid: id, again: !!(d.results[id]) } });
-        d.results[id] = r.result;
-      } catch (e) {
-        S.quizGrading.delete(id); quizRefreshCard(d, id);
-        const el = $(`.qz-r[data-q="${CSS.escape(id)}"] .qz-comment`);
-        if (el) el.innerHTML = `<div class="qz-fail">豆包没批出来（${esc(e.message)}）。可以点「让豆包批改」再试，或者对照答案自己判。</div>`;
-        continue;
-      }
-      S.quizGrading.delete(id);
-      if (S.quizRes && S.quizRes.d === d) quizRefreshCard(d, id);
-    }
-  };
-  await Promise.all([worker(), worker(), worker()]);
-}
-
 VIEWS.quiz = {
   async render(arg, params, soft) {
     if (!S.meta) await loadMeta();
@@ -417,13 +390,6 @@ VIEWS.quiz = {
       z.timer = setInterval(() => { if (S.quiz !== z || S.route !== 'quiz') { clearInterval(z.timer); return; } const el = $('#qz-time'); if (el) el.textContent = fmtSec(total()); }, 1000);
       return;
     }
-    if (S.quizRes && S.quizRes.d.id === +arg) {
-      const d = S.quizRes.d, p = S.quizPending && S.quizPending.id === d.id ? S.quizPending : null;
-      S.quizPending = null;
-      // 交卷后自动请豆包批改；以后再打开时，已经作答但还没结果的也补上
-      const ids = d.qids.filter(id => !d.results[id] && hasAns(d.answers[id], S.quizRes.qs[id]) && !isChoice(S.quizRes.qs[id] || {}));
-      if (ids.length && (p ? p.ai : S.meta.ai.enabled)) quizGradeAll(d, ids);
-    }
   },
 };
 
@@ -440,7 +406,6 @@ document.addEventListener('keydown', e => {
 async function quizFromIds(ids, title) {
   if (!ids.length) { toast('没有题'); return; }
   const r = await api('/api/quiz', { method: 'POST', body: { ids, title } });
-  if (S.ai && S.ai.open && getComputedStyle($('#ai')).position === 'fixed') aiClose();  // 面板盖在页面上时先收起
   go('#/quiz/' + r.id);
 }
 
@@ -490,11 +455,7 @@ async function quizAct(act, v, a) {
       const err = v === '对' ? '' : (old && old.error_type) || '其他';
       const r = await api(`/api/quiz/${d.id}/result`, { method: 'POST', body: { qid, result: v, error_type: err } });
       d.results[qid] = r.result; quizRefreshCard(d, qid);
-      return toast(`已改成「${v}」，学习记录也同步了`);
-    }
-    case 'qz-regrade': {
-      const d = S.quizRes.d, qid = a.closest('[data-q]').dataset.q;
-      return quizGradeAll(d, [qid]);
+      henjiBadge(); return toast(`已改成「${v}」，记得把记录交给豆包`);
     }
     case 'qz-redo': return quizFromIds(v.split(','), `错题重做 · ${S.quizRes ? S.quizRes.d.title : ''}`.slice(0, 40));
     case 'qz-wrong-bk': await api('/api/basket', { method: 'POST', body: { op: 'add', ids: v.split(',') } }); await softMeta(); renderNav(); return toast('错题已放进练习篮');
@@ -502,7 +463,6 @@ async function quizAct(act, v, a) {
       const ids = $$('#bk-list .bk-item').map(x => x.dataset.q), ti = $('#pp-title');
       return quizFromIds(ids, ti ? ti.value : '');
     }
-    case 'qz-from-chat': return quizFromIds(v.split(','), '');
   }
 }
 // 选错因（select 用 change，不走点击）
@@ -510,20 +470,4 @@ document.addEventListener('change', async e => {
   const s = e.target.closest('.qz-err'); if (!s || !S.quizRes) return;
   const d = S.quizRes.d, qid = s.closest('[data-q]').dataset.q, r0 = d.results[qid]; if (!r0) return;
   try { const r = await api(`/api/quiz/${d.id}/result`, { method: 'POST', body: { qid, result: r0.result, error_type: s.value } }); d.results[qid] = r.result; quizRefreshCard(d, qid); toast('错因已更新'); } catch (err) { fail(err); }
-});
-
-// 豆包回复里推荐了 ≥2 道题：在下面加“在线做这几题”
-function quizChatButtons(root) {
-  $$('.msg.bot .md', root || document).forEach(m => {
-    if ($('.qz-mk', m)) return;
-    const ids = [...new Set($$('.qref', m).map(x => x.dataset.q))];
-    if (ids.length < 2) return;
-    m.insertAdjacentHTML('beforeend', `<div class="qz-mk"><button class="btn sm primary" data-act="qz-from-chat" data-v="${esc(ids.join(','))}">${qic('pen')}在线做这 ${ids.length} 题</button><span class="tag">点选项、手写或拍照作答，交卷自动批改</span></div>`);
-  });
-}
-
-// 豆包面板盖在页面上时（iPad 竖屏、手机），点题卡或“开始答题”要先把面板收起来，不然看不到跳过去的页面
-document.addEventListener('click', e => {
-  const l = e.target.closest('#ai a[href^="#/"]');
-  if (l && S.ai && S.ai.open && getComputedStyle($('#ai')).position === 'fixed') aiClose();
 });

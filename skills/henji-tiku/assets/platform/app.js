@@ -16,7 +16,7 @@ async function api(path, opt = {}) {
   if ((!o.method || o.method === 'GET') && path.startsWith('/api/') && !/[?&]subj=/.test(path)) path += (path.includes('?') ? '&' : '?') + 'subj=' + encodeURIComponent(S.subject);
   if (o.body && typeof o.body !== 'string') { o.body = JSON.stringify(o.body); o.headers['Content-Type'] = 'application/json'; }
   let r;
-  try { r = await fetch(path, o); } catch (e) { throw new Error('连不上服务器，检查电脑是否开着、是否在同一个网络'); }
+  try { r = await fetch(path, o); } catch (e) { throw new Error('无法读取题库，请回到原项目重新生成平台'); }
   
   let j = null;
   try { j = await r.json(); } catch (e) { /* 非 JSON */ }
@@ -95,23 +95,12 @@ function toast(html, ms = 2600) {
 const fail = e => toast('⚠︎ ' + esc(e.message || e), 4000);
 
 // ---------- 全局状态 ----------
-const SUBJ = {
-  物理: { icon: '⚛', hint: '帮我挑 6 道受力分析的题，别太难', sugg: ['今天该复习什么？帮我出一组题', '我物理哪里最薄弱？', '把我最近的错题讲一遍', '把今天的推荐题做成卷子'] },
-  数学: { icon: '∑', hint: '帮我挑 6 道函数单调性的题', sugg: ['我数学哪些知识点最薄弱？', '挑 5 道导数的题，做完帮我批改', '讲讲函数零点问题的思路', '今天该复习什么？帮我出一组数学题'] },
-  化学: { icon: '⚗', hint: '帮我挑 6 道氧化还原的题', sugg: ['我化学哪些知识点最薄弱？', '挑 5 道离子方程式的题给我练', '讲讲物质的量怎么算', '今天该复习什么？帮我出一组化学题'] },
-  生物: { icon: '❦', hint: '帮我挑 6 道减数分裂的题', sugg: ['我生物哪些知识点最薄弱？', '挑 5 道遗传题给我练', '讲讲光合作用和呼吸作用的区别', '今天该复习什么？帮我出一组生物题'] },
-  语文: { icon: '文', hint: '帮我挑 6 道文言实词和断句题', sugg: ['我语文哪些知识点最薄弱？', '挑 5 道文言文翻译题，做完帮我批改', '讲讲小说环境描写作用的答题模板', '今天该复习什么？帮我出一组语文题'] },
-  英语: { icon: 'En', hint: '帮我挑 6 道定语从句的题', sugg: ['我英语哪些知识点最薄弱？', '挑 5 道完形填空的题给我练', '讲讲非谓语动词怎么选', '今天该复习什么？帮我出一组英语题'] },
-  地理: { icon: '地', hint: '帮我挑 6 道正午太阳高度的题', sugg: ['我地理哪些知识点最薄弱？', '挑 5 道锋面气旋的题给我练', '讲讲地方时和区时怎么算', '今天该复习什么？帮我出一组地理题'] },
-  历史: { icon: '史', hint: '帮我挑 6 道辛亥革命的题', sugg: ['我历史哪些知识点最薄弱？', '挑 5 道材料题给我练', '讲讲历史材料题的答题套路', '今天该复习什么？帮我出一组历史题'] },
-  政治: { icon: '政', hint: '帮我挑 6 道经济生活的题', sugg: ['我政治哪些知识点最薄弱？', '挑 5 道主观题给我练', '讲讲政治主观题怎么踩点', '今天该复习什么？帮我出一组政治题'] },
-};
+const SUBJECT_ICONS = { 物理: '⚛', 数学: '∑', 化学: '⚗', 生物: '❦', 语文: '文', 英语: 'En', 地理: '地', 历史: '史', 政治: '政' };
 const S = {
   subject: store.get('tiku-subj', '物理'),
   meta: null, rev: 0, siteRev: 0, route: '', params: {}, busy: 0,
   bank: { items: [], total: 0, page: 0, loading: false, key: '' },
   qcache: new Map(),
-  ai: { open: false, cid: store.get('tiku-ai-cid', null), streaming: false, images: [], thinking: store.get('tiku-think', false), hist: false },
 };
 
 async function loadMeta() {
@@ -128,7 +117,7 @@ function applySite() {
   document.documentElement.style.setProperty('--accent', s.accent || '#D97757');
   // 换了主题色：红笔批注（下划线、圈、手写字）跟着变；默认橙色保持原样（含深色模式）
   const rs = document.documentElement.style, custom = s.accent && s.accent.toUpperCase() !== '#D97757';
-  if (custom) { rs.setProperty('--pen', s.accent); rs.setProperty('--accent-ink', `color-mix(in srgb, ${s.accent} 80%, #000)`); }
+  if (custom) { rs.setProperty('--pen', 'color-mix(in srgb, var(--accent) 75%, var(--ink))'); rs.setProperty('--accent-ink', 'color-mix(in srgb, var(--accent) 60%, var(--ink))'); }
   else { rs.removeProperty('--pen'); rs.removeProperty('--accent-ink'); }
   $('#brand-name').textContent = s.title; $('#brand-name-m').textContent = s.title;
   document.title = s.title;
@@ -143,7 +132,7 @@ const NAV = [
 ];
 function subjSwitchHTML() {
   const subs = S.meta ? S.meta.subjects : [{ id: S.subject, count: 0 }];
-  return subs.map(x => `<button class="${x.id === S.subject ? 'on' : ''}" data-act="subj" data-v="${esc(x.id)}" title="${esc(x.id)} · ${x.count} 题"><i>${esc((SUBJ[x.id] || {}).icon || x.id[0])}</i><span>${esc(x.id)}</span></button>`).join('');
+  return subs.map(x => `<button class="${x.id === S.subject ? 'on' : ''}" data-act="subj" data-v="${esc(x.id)}" title="${esc(x.id)} · ${x.count} 题"><i>${esc(SUBJECT_ICONS[x.id] || x.id[0])}</i><span>${esc(x.id)}</span></button>`).join('');
 }
 async function setSubject(sj) {
   if (sj === S.subject) return;
@@ -254,7 +243,6 @@ function qcard(it, o = {}) {
       <button class="icon-btn" data-act="q-rec" title="记录对错">${ic('check')}</button>
       <button class="icon-btn ${it.star ? 'on' : ''}" data-act="q-star" title="收藏">${ic('star')}</button>
       <button class="icon-btn ${it.in_basket ? 'on' : ''}" data-act="q-bask" title="${it.in_basket ? '移出练习篮' : '加入练习篮'}">${ic(it.in_basket ? 'check' : 'plus')}</button>
-      <button class="icon-btn" data-act="q-ai" title="问豆包"><span class="spark sm"></span></button>
       <a class="icon-btn" href="#/q/${encodeURIComponent(it.id)}" title="详情">${ic('arrow')}</a>
     </div></div></article>`;
 }
@@ -305,7 +293,7 @@ async function saveRec(card, result, err, note) {
     card.classList.add('done-' + resKind(result));
     $('.q-head .right', card).innerHTML = mark(result, true);
     const st = Object.entries(r.state || {}).map(([k, v]) => `${esc(kpName(k))}：${esc(v ? v.status : '')}`).join('，');
-    toast(`${mark(result, true)}<span>已记录。${st}</span>`);
+    toast(`${mark(result, true)}<span>已在本页记录，记得交给豆包。${st}</span>`);
     S.qcache.delete(card.dataset.q);
     softMeta();
   } catch (e) { fail(e); }
@@ -435,14 +423,13 @@ async function hydrateQrefs(root) {
       typeset(a);
     });
   } catch (e) { /* 题卡加载失败时保留原文 */ }
-  if (window.quizChatButtons) quizChatButtons(root);
 }
 
 // ---------- 今日 ----------
 VIEWS.today = {
   async render() {
     const m = await loadMeta();
-    const s = m.stats, site = m.site, SJ = SUBJ[S.subject] || SUBJ['物理'];
+    const s = m.stats, site = m.site;
     const h = new Date().getHours();
     const greet = cheer().hello + '，';
     const mode = store.get('tiku-mode', '日常');
@@ -456,7 +443,7 @@ VIEWS.today = {
         <div class="cheer" id="hero-cheer">${cheerHTML(s, false)}</div>
       </section>
       ${site.announcement ? `<div class="notice md">${md(site.announcement)}</div>` : ''}
-      ${!s.learned ? `<div class="notice"><b>先告诉我学到哪儿了。</b> 在「知识图谱」里勾选已经学过的章节，推荐就会只出你学过的内容。<div style="margin-top:10px"><a class="btn sm primary" href="#/map?edit=1">去勾选已学范围</a></div></div>` : ''}
+      ${s.total && !s.learned ? `<div class="notice"><b>先告诉我学到哪儿了。</b> 在「知识图谱」里勾选已经学过的章节，推荐就会只出你学过的内容。<div style="margin-top:10px"><a class="btn sm primary" href="#/map?edit=1">去勾选已学范围</a></div></div>` : ''}
       <div class="stats">
         <div class="card stat"><div class="k">连续学习</div><div class="v"><span class="circled">${s.streak}${s.streak ? circ() : ''}</span><small>天</small></div><div class="note">${s.streak >= 3 ? '保持住！' : s.streak ? '' : '今天开个头'}</div></div>
         <div class="card stat"><div class="k">今天已做</div><div class="v">${s.today}<small>题</small></div><div class="note">${s.today >= 10 ? '今日目标达成' : `再做 ${10 - s.today} 题达标`}</div></div>
@@ -465,14 +452,14 @@ VIEWS.today = {
           <svg class="ring" viewBox="0 0 64 64"><circle cx="32" cy="32" r="26" stroke="var(--bg2)"/><circle cx="32" cy="32" r="26" stroke="var(--sage)" stroke-linecap="round" stroke-dasharray="${C * pct / 100} ${C}" transform="rotate(-90 32 32)"/><text x="32" y="37" text-anchor="middle" font-size="15" fill="currentColor" font-family="Georgia,serif">${pct}%</text></svg>
           <div class="small muted">会 ${s.mastered}<br>已学 ${s.learned}</div></div></div>
       </div>
-      <div class="card composer-home">
-        <textarea id="home-ask" rows="2" placeholder="想让豆包帮你做什么？比如「${esc(SJ.hint)}」"></textarea>
-        <div class="row"><span class="small muted"><span class="spark sm" style="vertical-align:-3px"></span> 写好点「复制给豆包」，回到豆包的对话框粘贴发送：挑题、讲题、批改照片、换样式，豆包都能帮你</span><span class="spacer"></span><button class="btn sm accent" data-act="home-ask">${ic('send')}复制给豆包</button></div>
+      <div class="card project-tip">
+        <div><b>把自己的作业加进题库</b>
+          <div class="small muted">回到豆包工作，在同一个项目里发照片、问错题，或让豆包帮你改平台。</div></div>
+        <button class="btn sm" data-act="project-guide">查看步骤 ${ic('arrow')}</button>
       </div>
-      <div class="sugg">${SJ.sugg.map(t => `<button data-act="ask" data-v="${esc(t)}">${esc(t)}</button>`).join('')}</div>
       <div class="two" style="margin-top:8px">
         <div>
-          <h2 class="sec">今日题单 <small>按你的掌握情况挑的，做过的不会再出</small></h2>
+          <h2 class="sec">今日题单 <small>按掌握情况推荐，错题到期再练</small></h2>
           <div class="row" style="margin-bottom:14px"><div class="seg" id="rec-mode">${['日常', '诊断', '提高'].map(x => `<button class="${x === mode ? 'on' : ''}" data-act="rec-mode" data-v="${x}">${x}</button>`).join('')}</div>
             <span class="spacer"></span><button class="btn sm ghost" data-act="rec-more">${ic('refresh')}换一批</button><button class="btn sm" data-act="rec-all">${ic('basket')}全部加入练习篮</button></div>
           <div id="rec" class="qlist"><div class="skel" style="height:120px"></div><div class="skel" style="height:120px"></div></div>
@@ -483,14 +470,12 @@ VIEWS.today = {
           <h2 class="sec">该补的知识点</h2>
           <div class="card pad" id="weak"><div class="skel" style="height:80px"></div></div>
           <div id="guide"></div>
-          <h2 class="sec">配合豆包</h2>
-          <div class="card pad small" id="study"><div>拍作业让豆包<b>整理进题库</b>、<b>批改</b>，把错题<b>讲成能动的网页</b>，平台<b>换样式</b>，都在豆包里说一句。</div><div class="muted" style="margin:6px 0 10px">做完题点「交给豆包」，作答才会记进题库。</div><button class="btn sm accent" data-act="henji-export">交给豆包</button></div>
         </div>
       </div></div>`;
   },
   async after() {
     loadRec();
-    const [rep, mas, gd] = await Promise.all([api('/api/report?days=7'), api('/api/mastery'), api('/api/guide').catch(() => null)]); const mine = null;
+    const [rep, mas, gd] = await Promise.all([api('/api/report?days=7'), api('/api/mastery'), api('/api/guide').catch(() => null)]);
     if (gd && gd.md && $('#guide')) { $('#guide').innerHTML = guideHTML(gd); typeset($('#guide')); }
     const max = Math.max(1, ...rep.days.map(d => d.n));
     const wk = '日一二三四五六';
@@ -500,11 +485,6 @@ VIEWS.today = {
     const weak = [...mas.groups['不会'].map(k => [k, '不会']), ...mas.groups['不稳'].map(k => [k, '不稳'])].slice(0, 8);
     $('#weak').innerHTML = weak.length ? `<ul class="weak" style="margin:0;padding-left:0;list-style:none">${weak.map(([k, s]) => `<li class="row" style="gap:8px;flex-wrap:nowrap"><span class="kp s-${s}" style="border:0;background:none;padding:0">${esc(kpName(k))}</span><span class="spacer"></span><a class="btn sm ghost" href="#/bank?kp=${k}&hide_done=1">去练</a></li>`).join('')}</ul>`
       : `<div class="muted">${S.meta.stats.attempts ? '暂时没有薄弱点，继续保持。' : '做几道题之后，这里会列出最该补的知识点。'}</div>`;
-    if (mine) {
-      const subs = Object.entries(mine.subjects);
-      $('#study').innerHTML = subs.length ? `<div>已从学习文件夹导入 ${subs.reduce((a, [, n]) => a + n, 0)} 道题：</div><div class="row" style="margin:8px 0">${subs.map(([s, n]) => `<a class="chip" href="#/mine?subject=${encodeURIComponent(s)}">${esc(s)} ${n}</a>`).join('')}</div>`
-        : '<div class="muted">还没有找到学习文件夹里的题目。</div>';
-    }
   },
 };
 function guideHTML(gd) {
@@ -515,6 +495,7 @@ let recSeed = store.get('tiku-rec-seed', today());
 async function loadRec() {
   const box = $('#rec');
   if (!box) return;
+  if (!S.meta.stats.total) { box.innerHTML = emptyBank(); return; }
   const mode = store.get('tiku-mode', '日常');
   try {
     const r = await api(`/api/recommend?n=8&mode=${encodeURIComponent(mode)}&seed=${encodeURIComponent(recSeed)}`);
@@ -554,7 +535,7 @@ VIEWS.bank = {
     if (p.unc) add('unc', '待复核'); if (p.hide_done) add('hide_done', '隐藏做过的');
     return `<div class="wrap">
       <div class="page-head"><div><div class="eyebrow">${esc(S.subject)} · ${m.stats.total} 道题，挑你该做的</div><h1 class="title">题库</h1></div>
-        <div class="row"><button class="btn sm ghost" data-act="add-q">${ic('plus')}补充一道题</button></div></div>
+        <div class="row"><button class="btn sm" data-act="project-guide">${ic('plus')}如何加题</button></div></div>
       <form class="card searchbar" data-act="bank-search">${ic('search')}<input id="bank-q" name="q" value="${esc(p.q || '')}" placeholder="搜题干关键词，或粘贴一整段题目找原题…" autocomplete="off" enterkeyhint="search"><button class="btn sm primary">搜索</button></form>
       <div class="filters">
         ${fb('kp', '知识点', kpLabel)}${m.books.length ? fb('book', '册', p.book ? ((m.books.find(b => b.id === p.book) || {}).name || p.book) : '') : ''}${fb('type', '题型', p.type)}${m.origins.length ? fb('origin', '来源', p.origin) : ''}
@@ -592,7 +573,7 @@ async function loadBank() {
     const list = $('#bank-list');
     if (!list) return;
     $('#bank-total').textContent = r.total;
-    if (!r.total) list.innerHTML = `<div class="empty card"><span class="hand">没找到</span>换个关键词，或者去掉几个筛选条件试试。</div>`;
+    if (!r.total) list.innerHTML = !S.meta.stats.total ? emptyBank() : `<div class="empty card"><span class="hand">没找到</span>换个关键词，或者去掉几个筛选条件试试。</div>`;
     const html = r.items.map((it, i) => qcard(it, { idx: b.page * 20 + i + 1 })).join('');
     const tmp = document.createElement('div'); tmp.innerHTML = html;
     const nodes = [...tmp.children];
@@ -647,8 +628,7 @@ VIEWS.q = {
             <div class="q-foot"><div class="kps">${d.kp.map(k => `<a class="chip" href="#/bank?kp=${encodeURIComponent(k.id)}">${esc(k.id)} ${esc(k.name)}</a>`).join('')}</div><div class="acts">
               <button class="icon-btn ${d.mark.star ? 'on' : ''}" data-act="q-star" title="收藏">${ic('star')}</button>
               <button class="icon-btn ${d.in_basket ? 'on' : ''}" data-act="q-bask" title="练习篮">${ic(d.in_basket ? 'check' : 'plus')}</button>
-              <button class="icon-btn" data-act="q-ai" title="问豆包"><span class="spark sm"></span></button>
-              <button class="icon-btn" data-act="q-edit" title="修改这道题">${ic('pen')}</button></div></div>
+              <button class="icon-btn" data-act="q-edit" title="如何在豆包项目里改题">${ic('pen')}</button></div></div>
           </article>
           ${d.similar.length ? `<h2 class="sec">同类题 <small>同一知识点、难度接近</small></h2><div class="qlist">${d.similar.map(it => qcard(it, { compact: true })).join('')}</div>` : ''}
         </div>
@@ -684,48 +664,23 @@ function cardModal(id) {
   if (c) return show(c);
   api('/api/kpcard/' + encodeURIComponent(id)).then(show).catch(fail);
 }
-function editModal(d) {
-  const opts = Object.entries(d.options || {});
-  while (opts.length < 4 && ['单选', '多选'].includes(d.type)) opts.push([String.fromCharCode(65 + opts.length), '']);
-  const bg = modal(`<h2>修改这道题</h2><div class="grid">
-    <label class="f">题干<textarea class="textarea" name="stem" style="min-height:140px">${esc(d.stem)}</textarea></label>
-    <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(200px,1fr))" id="ed-opts">${opts.map(([k, v]) => `<label class="f">选项 ${esc(k)}<input class="input" data-opt="${esc(k)}" value="${esc(v)}"></label>`).join('')}</div>
-    <div class="grid" style="grid-template-columns:1fr 1fr 1fr"><label class="f">答案<input class="input" name="answer" value="${esc(d.answer)}"></label>
-      <label class="f">题型<select class="select" name="type">${[...new Set(['单选', '多选', '计算', '实验', '填空', '简答', '其他', d.type].filter(Boolean))].map(t => `<option ${t === d.type ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-      <label class="f">难度（1–5）<input class="input" name="difficulty" type="number" min="1" max="5" step="0.5" value="${esc(d.difficulty)}"></label></div>
-    <label class="f">知识点编号（用逗号隔开，如 ${S.subject === '语文' ? 'Y3.2, Y3.4' : S.subject === '地理' ? 'D1.4, D2.1' : 'K11.4, K11.5'}）<input class="input" name="kp" value="${esc(d.kp.map(k => k.id).join(', '))}"></label>
-    <label class="f">解析<textarea class="textarea" name="explanation" style="min-height:120px">${esc(d.explanation || '')}</textarea></label></div>
-    <div class="row end">${d.edited ? '<button class="btn ghost" data-act="ed-revert">撤销所有修改</button>' : ''}<span class="spacer"></span><button class="btn ghost" data-close>取消</button><button class="btn primary" data-act="ed-save">保存</button></div>`);
-  bg.addEventListener('click', async e => {
-    const a = e.target.closest('[data-act]');
-    if (!a) return;
-    e.stopPropagation();
-    const body = a.dataset.act === 'ed-revert' ? { revert: true } : (() => {
-      const f = {}; const g = n => $(`[name=${n}]`, bg).value;
-      f.stem = g('stem'); f.answer = g('answer'); f.type = g('type'); f.difficulty = parseFloat(g('difficulty')) || d.difficulty; f.explanation = g('explanation');
-      f.kp = g('kp').split(/[,，\s]+/).filter(Boolean);
-      const o = {}; $$('[data-opt]', bg).forEach(i => { if (i.value.trim()) o[i.dataset.opt] = i.value.trim(); }); f.options = o;
-      return { fields: f };
-    })();
-    try { await api('/api/q/' + encodeURIComponent(d.id) + '/edit', { method: 'POST', body }); bg.remove(); S.qcache.delete(d.id); toast('已保存'); route(true); } catch (err) { fail(err); }
-  });
+function projectGuide(qid) {
+  const subject = esc(S.subject);
+  const bg = modal(`<div class="eyebrow">豆包工作 · 云电脑</div>
+    <h2>${qid ? '修改 ' + esc(qid) : '搭建自己的题库'}</h2>
+    <p>回到豆包软件，打开「工作」→「云电脑」→ 建库时的项目。在项目对话框里发消息，网页只用来练习和查看结果。</p>
+    ${qid ? `<p class="notice">把题号和改动一起发过去。比如「请核对 ${esc(qid)} 的答案，按我发的答案页更正，再重新生成平台。」</p>` : ''}
+    <ol>
+      <li><b>从一页${subject}作业开始</b><br>遮住姓名和学号，拍清题目、批改和答案。在对话里附图说「整理进我的${subject}题库，保留批改痕迹，没做的题别记错。告诉我新增的题号。」</li>
+      <li><b>打开新版，核对第一题</b><br>让豆包重新生成平台，打开新文件，在「题库」按题干搜索。讲题或改题时，把题号发回同一项目。</li>
+      <li><b>试着改一个功能</b><br>例如「在首页加一个错题重练入口，点开只看当前学科的错题。保留现有题目和记录，改好给我预览。」</li>
+    </ol>
+    <p class="small muted">关闭预览前，点「交给豆包」复制记录，粘回项目发送。只在网页上做题，项目里的记录不会自动更新。</p>
+    <div class="row end"><button class="btn primary" data-close>知道了</button></div>`, 'project-guide');
+  bg.querySelector('[data-close]').focus({ preventScroll: true });
 }
-function addQModal() {
-  const bg = modal(`<h2>补充一道题</h2><p class="muted small" style="margin-top:-6px">作业里库中没有的题，可以记在这里，之后也能推荐、记录对错。</p><div class="grid">
-    <label class="f">学科<select class="select" name="subject">${['物理', '语文', '地理', '数学', '化学', '英语', '生物'].map(s => `<option ${s === S.subject ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
-    <label class="f">题干（公式用 $…$）<textarea class="textarea" name="stem" style="min-height:120px"></textarea></label>
-    <div class="grid" style="grid-template-columns:1fr 1fr"><label class="f">题型<select class="select" name="type">${['单选', '多选', '计算', '实验', '填空', '简答'].map(t => `<option>${t}</option>`).join('')}</select></label>
-      <label class="f">知识点编号（物理 K11.4 / 语文 Y3.2 / 地理 D1.4）<input class="input" name="kp"></label></div>
-    <label class="f">答案<input class="input" name="answer"></label><label class="f">解析<textarea class="textarea" name="explanation"></textarea></label></div>
-    <div class="row end"><button class="btn ghost" data-close>取消</button><button class="btn primary" data-act="nq-save">保存</button></div>`);
-  bg.addEventListener('click', async e => {
-    if (!e.target.closest('[data-act=nq-save]')) return;
-    const g = n => $(`[name=${n}]`, bg).value;
-    try {
-      const r = await api('/api/questions/new', { method: 'POST', body: { subject: g('subject'), stem: g('stem'), type: g('type'), kp: g('kp').split(/[,，\s]+/).filter(Boolean), answer: g('answer'), explanation: g('explanation'), source: '网站补充 ' + today() } });
-      bg.remove(); toast('已加入题库'); go('#/q/' + encodeURIComponent(r.id));
-    } catch (err) { fail(err); }
-  });
+function emptyBank() {
+  return `<div class="empty card"><span class="hand">还没有${esc(S.subject)}题</span>回到豆包的同一个项目，发送一页作业或粘贴题目。<div style="margin-top:12px"><button class="btn sm primary" data-act="project-guide">如何加第一道题</button></div></div>`;
 }
 
 // ---------- 知识图谱 ----------
@@ -1150,7 +1105,7 @@ function mapFocus(cid, kpId, instant, skipFit) {
     <div class="m-st">已学 <b>${s.lr}</b>/${s.all} · 会 ${s.ok} · 不稳 ${s.mid} · 不会 ${s.bad}</div>
     <div id="msel">${S.mapSel && !edit ? mapSelHTML(S.mapSel) : ''}</div>
     <div class="m-kps">${c.kps.map(k => `<button class="m-kp s-${k.learned ? k.status : 'unl'}${k.id === S.mapSel ? ' hit' : ''}" data-act="map-kp" data-v="${k.id}"><i></i>${esc(k.name)}${k.learned && k.due && k.due <= td ? '<em>复</em>' : ''}</button>`).join('')}</div>
-    <div class="m-acts">${edit ? '' : `<button class="btn sm primary" data-act="map-ch-bank" data-v="${c.id}">${ic('bank')}练这一章</button><button class="btn sm" data-act="map-ch-ai" data-v="${c.id}"><span class="spark sm"></span>让豆包讲讲</button>`}
+    <div class="m-acts">${edit ? '' : `<button class="btn sm primary" data-act="map-ch-bank" data-v="${c.id}">${ic('bank')}练这一章</button>`}
       <button class="btn sm ghost" data-act="map-ch-learn" data-v="${c.id}">${all ? '整章标为未学' : '整章标为已学'}</button></div>`;
   card.hidden = false; $('#mstage').classList.add('carded'); card.classList.toggle('has-sel', !!(S.mapSel && !edit));
   const pts = [pol(ch.a, MG.R2 - 20)];
@@ -1185,13 +1140,12 @@ function mapSelHTML(id) {
   const info = k.learned ? (k.n ? `做过 ${k.n} 次 · 最近正确率 ${Math.round(k.rate * 100)}%${k.due ? ` · 下次复习 ${esc(k.due)}` : ''}` : '已学，还没测过') : '还没学，不会推荐这个点的题';
   return `<div class="m-sel s-${st}"><div class="m-sel-h"><i></i><span>${esc(id)}</span><b>${esc(k.learned ? k.status || '未测' : '未学')}</b><span class="m-sel-gk" title="高考频度">${'★'.repeat(k.gk || 0)}</span></div>
     <div class="m-sel-n">${esc(k.name)}</div><div class="m-sel-s">${info}<br>题库里 ${k.count} 题</div>
-    <div class="m-sel-a"><button class="btn sm primary" data-act="kp-do" data-v="bank" data-k="${esc(id)}">${ic('bank')}练这个点</button>${k.card ? `<button class="btn sm" data-act="kp-do" data-v="card" data-k="${esc(id)}">${ic('eye')}讲解</button>` : ''}<button class="btn sm" data-act="kp-do" data-v="ai" data-k="${esc(id)}"><span class="spark sm"></span>问豆包</button><button class="btn sm ghost" data-act="kp-do" data-v="learn" data-k="${esc(id)}">${k.learned ? '标为未学' : '标为已学'}</button></div></div>`;
+    <div class="m-sel-a"><button class="btn sm primary" data-act="kp-do" data-v="bank" data-k="${esc(id)}">${ic('bank')}练这个点</button>${k.card ? `<button class="btn sm" data-act="kp-do" data-v="card" data-k="${esc(id)}">${ic('eye')}讲解</button>` : ''}<button class="btn sm ghost" data-act="kp-do" data-v="learn" data-k="${esc(id)}">${k.learned ? '标为未学' : '标为已学'}</button></div></div>`;
 }
 function kpDo(id, v) {
   const k = kpInfo(id); if (!k) return;
   if (v === 'bank') go(`#/bank?kp=${id}&hide_done=1`);
   else if (v === 'card') cardModal(id);
-  else if (v === 'ai') aiAsk(`讲讲「${k.name}」（${id}）的要点和常见坑，再从题库里挑 4 道由易到难的题给我练。`);
   else if (v === 'learn') mapToggle([id], !k.learned);
 }
 function mapUnfocus() {
@@ -1226,7 +1180,7 @@ function kpPop(btn, id) {
   openPop(btn, `<div style="padding:8px 10px 4px"><div class="small muted">${esc(id)} · ${esc(k.chapter.name)}</div><div style="font:500 17px var(--serif);margin:2px 0 8px">${esc(k.name)}</div>
     <div class="small">${k.learned ? (k.n ? `做过 ${k.n} 次，最近正确率 ${Math.round(k.rate * 100)}%，状态：<b>${esc(k.status)}</b>${k.due ? `<br>下次复习：${esc(k.due)}` : ''}` : '已学，还没测过') : '还没学（不会推荐这个知识点的题）'}<br><span class="muted">题库里 ${k.count} 题 · 高考频度 ${'★'.repeat(k.gk || 0) || '—'}</span></div></div>
     <button class="opt" data-v="bank">${ic('bank')} 练这个知识点</button>${k.card ? `<button class="opt" data-v="card">${ic('eye')} 看讲解</button>` : ''}
-    <button class="opt" data-v="ai"><span class="spark sm"></span> 让豆包讲讲、出几道题</button><button class="opt" data-v="learn">${k.learned ? '标为未学' : '标为已学'}</button>`, v => { closePop(); kpDo(id, v); });
+    <button class="opt" data-v="learn">${k.learned ? '标为未学' : '标为已学'}</button>`, v => { closePop(); kpDo(id, v); });
 }
 
 // ---------- 练习篮 ----------
@@ -1246,7 +1200,7 @@ VIEWS.basket = {
         <div class="grid" id="bk-list">${b.items.map((it, i) => `<div class="bk-item" draggable="true" data-q="${esc(it.id)}"><span class="grip">${ic('grip', '')}</span><span class="n">${i + 1}</span>
           <div class="body"><div class="s">${tex(it.stem)}</div><div class="tag" style="margin-top:4px">${esc(it.type)} · 难度 ${it.difficulty} · ${esc(it.book_name)} · ${esc((it.kp[0] || {}).name || '')}${it.figures.length ? ' · 含图' : ''}</div></div>
           <div class="row" style="gap:0;flex-wrap:nowrap"><button class="icon-btn" data-act="bk-up" title="上移">${ic('up')}</button><button class="icon-btn" data-act="bk-down" title="下移">${ic('down')}</button><button class="icon-btn" data-act="bk-rm" title="移出">${ic('x')}</button></div></div>`).join('')}</div>`
-        : `<div class="empty card"><span class="hand">篮子还是空的</span>在题库或今日题单里点 <b>＋</b> 把题放进来，也可以让豆包帮你挑。<div style="margin-top:14px" class="row" style="justify-content:center"><a class="btn primary" href="#/today">看今日题单</a> <button class="btn" data-act="ask" data-v="帮我挑 10 道适合我现在水平的题，放进练习篮">让豆包挑</button></div></div>`}
+        : `<div class="empty card"><span class="hand">篮子还是空的</span>在题库或今日题单里点 <b>＋</b> 把题放进来。<div style="margin-top:14px"><a class="btn primary" href="#/today">看今日题单</a></div></div>`}
       <h2 class="sec">出过的卷子 <small><a href="#/quiz">在线答题记录 →</a></small></h2>
       ${ps.papers.length ? `<div class="card pad">${ps.papers.map(x => `<div class="row" style="padding:8px 0;border-bottom:1px dashed var(--line)"><span style="font-family:var(--serif)">${esc(x.title)}</span><span class="tag">${x.ids.length} 题${x.with_answers ? ' · 含答案' : ''} · ${esc(x.created.slice(0, 16).replace('T', ' '))}</span><span class="spacer"></span>
         <a class="btn sm" href="/papers/${encodeURIComponent(x.file)}" target="_blank" rel="noopener">${ic('ext')}打开</a><button class="btn sm ghost" data-act="pp-reuse" data-v="${esc(x.ids.join(','))}">放回练习篮</button></div>`).join('')}</div>` : '<div class="muted small">还没有出过卷子。</div>'}
@@ -1338,83 +1292,14 @@ VIEWS.settings = {
         <div class="f"><span class="small muted">主题色</span><div class="row">${sw.map(c => `<button type="button" data-act="sw" data-v="${c}" style="width:30px;height:30px;border-radius:50%;border:2px solid ${c === s.accent ? 'var(--ink)' : 'transparent'};background:${c};box-shadow:0 0 0 2px var(--paper) inset"></button>`).join('')}<input class="input" name="accent" value="${esc(s.accent)}" style="width:110px;font-family:var(--mono)"></div></div>
         <label class="f">首页公告（支持 Markdown，留空不显示）<textarea class="textarea" name="announcement">${esc(s.announcement)}</textarea></label>
         <label class="f">自定义 CSS（高级）<textarea class="textarea" name="custom_css" style="font:13px/1.6 var(--mono);min-height:110px" placeholder=":root { --hand: 'Xingkai SC'; }">${esc(s.custom_css)}</textarea></label>
-        <div class="row end"><span class="small muted">这里改的只存在这台设备上，点「交给豆包」才会写进题库。也可以直接跟豆包说：“把主题色换成蓝色”。</span><span class="spacer"></span><button class="btn primary" data-act="site-save">保存</button></div></div>
+        <div class="row end"><span class="small muted">这里改的只存在这台设备上，点「交给豆包」复制并发回项目后，豆包才能写进题库。也可以直接跟豆包说：“把主题色换成蓝色”。</span><span class="spacer"></span><button class="btn primary" data-act="site-save">保存</button></div></div>
       <div class="card pad grid" style="margin-top:14px"><h3 style="margin:0;font:500 18px var(--serif)">这台设备</h3>
         <div class="row"><span>外观</span><span class="spacer"></span><div class="seg">${[['time', '跟随时间'], ['', '跟随系统'], ['light', '浅色'], ['dark', '深色']].map(([v, t]) => `<button class="${theme === v ? 'on' : ''}" data-act="theme" data-v="${v}">${t}</button>`).join('')}</div></div></div>
-      <div class="card pad grid small" style="margin-top:14px"><h3 style="margin:0;font:500 18px var(--serif)">配合豆包</h3><div>这个平台是从你的题库文件夹生成的。做题、收藏、练习篮、在线答题都在这里；<b>加题、改题、批改照片、讲题、换样式</b>跟豆包说：</div><div class="muted">“这是今天的作业，整理进题库”+ 照片 · “帮我批改”+ 照片 · “把 WL-0012 讲清楚” · “平台换成深蓝色，名字叫小林的冲刺站” · “重新生成痕迹重构平台”</div><div>新作答先存在这台设备的浏览器里。做完点左下角「交给豆包」，复制那段文字发给豆包，它会记进题库并重新生成平台。</div><div class="row end"><button class="btn sm" data-act="henji-export">交给豆包</button><button class="btn sm ghost" data-act="demo-reset">清空这台设备上的数据</button></div></div>
+      <div class="card pad grid small" style="margin-top:14px"><h3 style="margin:0;font:500 18px var(--serif)">在豆包工作里改平台</h3><div>回到建库的项目，说说你想改什么。比如「把今天要复习的错题放在首页最上面」。改好后，打开豆包新生成的文件。</div><div>先点「交给豆包」复制记录，在同一项目粘贴发送。待交记录、收藏和练习篮不会自动同步到云电脑。</div><div class="row end"><button class="btn sm" data-act="project-guide">建库与定制步骤</button><button class="btn sm" data-act="henji-export">交给豆包</button><button class="btn sm ghost" data-act="demo-reset">清空这台设备上的数据</button></div></div>
     </div>`;
   },
 };
 
-// ---------- AI 面板 ----------
-function aiShell() {
-  const el = $('#ai');
-  el.innerHTML = `<div class="ai-h"><span class="spark"></span><span class="t">豆包助手</span><span class="model" title="${esc(S.meta ? S.meta.ai.model : '')}">${S.meta && S.meta.ai.enabled ? 'doubao' : '复制给豆包'}</span><span class="sp"></span>
-      <button class="icon-btn" data-act="ai-hist" title="历史对话">${ic('history')}</button><button class="icon-btn" data-act="ai-new" title="新对话">${ic('newchat')}</button><button class="icon-btn" data-act="ai-close" title="关闭">${ic('close')}</button></div>
-    <div class="ai-body" id="ai-body"></div>
-    <div class="ai-foot"><div class="composer"><div class="thumbs" id="ai-thumbs"></div>
-      <textarea id="ai-in" rows="1" placeholder="让豆包挑题、讲题、批改作业……" enterkeyhint="send"></textarea>
-      <div class="tools"><label class="icon-btn" title="上传图片或拍照">${ic('camera')}<input type="file" accept="image/*" multiple hidden id="ai-file"></label>
-        <button class="think ${S.ai.thinking ? 'on' : ''}" data-act="ai-think" type="button">${ic('brain', '').replace('<svg', '<svg width="14" height="14"')}深度思考</button>
-        <button class="send" data-act="ai-send" id="ai-send" title="发送（Enter）">${ic('send')}</button></div></div></div>`;
-  const ta = $('#ai-in');
-  ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(180, ta.scrollHeight) + 'px'; });
-  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); aiSend(); } });
-  ta.addEventListener('paste', e => { const fs = [...(e.clipboardData || {}).files || []].filter(f => f.type.startsWith('image/')); if (fs.length) { e.preventDefault(); fs.forEach(addImage); } });
-  $('#ai-file').addEventListener('change', e => { [...e.target.files].forEach(addImage); e.target.value = ''; });
-}
-function aiHello() {
-  return `<div class="ai-hello"><span class="spark lg"></span><h3>想练点什么？</h3><p>在这里写下想问的，点发送会<b>复制</b>一段话，回到豆包（题库所在的项目）粘贴发送就行。豆包会查你的题库和作答记录来回答；拍作业照片、加题、改样式也在豆包里说。</p>
-    <div class="sugg">${['今天该复习什么？出 6 道题给我', '把我最近的错题讲一遍', '我的薄弱点有哪些？怎么补？', '把这个平台的主题色换成雾蓝色', '重新生成痕迹重构平台'].map(t => `<button data-act="ask" data-v="${esc(t.replace('📷 ', ''))}">${esc(t)}</button>`).join('')}</div></div>`;
-}
-async function aiOpen(focus = true) {
-  if (!S.meta) await loadMeta();
-  if (!$('#ai-in')) aiShell();
-  S.ai.open = true;
-  $('#ai').hidden = false;
-  $('#app').classList.add('ai-open');
-  if (!$('#ai-body').dataset.loaded) await aiLoad(S.ai.cid);
-  if (focus && window.innerWidth > 860) $('#ai-in').focus();
-}
-function aiClose() { S.ai.open = false; $('#ai').hidden = true; $('#app').classList.remove('ai-open'); }
-async function aiLoad(cid) {
-  const body = $('#ai-body');
-  body.dataset.loaded = '1';
-  S.ai.cid = cid; store.set('tiku-ai-cid', cid);
-  if (!cid) { body.innerHTML = aiHello(); return; }
-  try {
-    const r = await api('/api/chats/' + cid);
-    if (!r.messages.length) { body.innerHTML = aiHello(); return; }
-    let html = '', steps = [];
-    const flush = () => { if (steps.length) { html += `<div class="steps">${steps.join('')}</div>`; steps = []; } };
-    for (const m of r.messages) {
-      if (m.role === 'step') { steps.push(stepHTML(m.label, m.ok ? 'ok' : 'fail', m.summary)); continue; }
-      flush();
-      if (m.role === 'user') html += `<div class="msg user">${m.images.length ? `<div class="imgs">${m.images.map(u => `<img src="${esc(u)}" data-zoom alt="">`).join('')}</div>` : ''}${m.text ? `<div class="bub">${esc(m.text)}</div>` : ''}</div>`;
-      else html += `<div class="msg bot ${m.error ? 'err' : ''}"><span class="spark sm"></span><div class="md">${md(m.text)}${m.error ? `<p>（${esc(m.error)}）</p>` : ''}</div></div>`;
-    }
-    flush();
-    body.innerHTML = html;
-    typeset(body); hydrateQrefs(body);
-    body.scrollTop = body.scrollHeight;
-  } catch (e) { S.ai.cid = null; store.set('tiku-ai-cid', null); body.innerHTML = aiHello(); }
-}
-const stepHTML = (label, st, sum) => `<div class="step ${st}"><span class="dot"></span><span>${esc(label)}</span>${sum ? `<span class="sum">· ${esc(sum)}</span>` : ''}</div>`;
-async function addImage(file) {
-  if (S.ai.images.length >= 4) { toast('一次最多 4 张图'); return; }
-  try {
-    const url = await downscale(file, 1800);
-    const thumbs = $('#ai-thumbs');
-    const box = document.createElement('div');
-    box.innerHTML = `<img src="${url}" alt=""><button type="button" aria-label="去掉">×</button>`;
-    thumbs.appendChild(box);
-    const entry = { name: null, el: box };
-    S.ai.images.push(entry);
-    box.querySelector('button').onclick = () => { S.ai.images = S.ai.images.filter(x => x !== entry); box.remove(); };
-    const r = await api('/api/upload', { method: 'POST', body: { data: url } });
-    entry.name = r.name;
-  } catch (e) { fail(e); }
-}
 function downscale(file, max) {
   return new Promise((res, rej) => {
     const img = new Image();
@@ -1430,101 +1315,6 @@ function downscale(file, max) {
     img.src = URL.createObjectURL(file);
   });
 }
-function pageCtx() { const c = pageCtx0(); return `当前学科：${S.subject}${c ? '；' + c : ''}`; }
-function pageCtx0() {
-  const r = S.route;
-  if (r === 'q' && S.arg) { const d = S.qcache.get(S.arg); return `题目详情页，题号 ${S.arg}${d ? '：' + d.stem.slice(0, 80) : ''}`; }
-  if (r === 'bank') { const p = S.params; const f = Object.entries(p).filter(([k, v]) => v && BANK_KEYS.includes(k)).map(([k, v]) => `${k}=${v}`).join('，'); return `题库页${f ? '，筛选：' + f : ''}`; }
-  return { today: '首页（今日题单）', map: '知识图谱页', basket: '练习篮页', log: '学习记录页', mine: '我的题本页', settings: '设置页' }[r] || '';
-}
-async function aiAsk(text) { await aiOpen(false); $('#ai-in').value = text; aiSend(); }
-async function aiSend() {
-  if (S.ai.streaming) return;
-  const ta = $('#ai-in');
-  const text = ta.value.trim();
-  if (S.ai.images.some(x => !x.name)) { toast('图片还在上传，稍等一下'); return; }
-  const imgs = S.ai.images.map(x => x.name);
-  if (!text && !imgs.length) return;
-  if (!S.meta.ai.enabled) { const bd = $('#ai-body'); if ($('.ai-hello', bd)) bd.innerHTML = ''; ta.value = ''; await window.__henjiAsk(text, pageCtx()); bd.insertAdjacentHTML('beforeend', `<div class="msg user"><div class="bub">${esc(text)}</div></div><div class="msg bot"><div class="md">已复制。回到豆包，进你的题库项目，粘贴发送就行。</div></div>`); bd.scrollTop = bd.scrollHeight; toast('已复制，去豆包粘贴发送'); return; }
-  const body = $('#ai-body');
-  if ($('.ai-hello', body)) body.innerHTML = '';
-  try { if (!S.ai.cid) { const r = await api('/api/chats', { method: 'POST' }); S.ai.cid = r.id; store.set('tiku-ai-cid', r.id); } } catch (e) { fail(e); return; }
-  const urls = S.ai.images.map(x => '/uploads/' + x.name);
-  ta.value = ''; ta.style.height = 'auto';
-  S.ai.images.forEach(x => x.el.remove()); S.ai.images = [];
-  body.insertAdjacentHTML('beforeend', `<div class="msg user">${urls.length ? `<div class="imgs">${urls.map(u => `<img src="${esc(u)}" data-zoom alt="">`).join('')}</div>` : ''}${text ? `<div class="bub">${esc(text)}</div>` : ''}</div>`);
-  let steps = null, think = null, bot = null, txt = '', thinkTxt = '', pending = false, needRefresh = false, raf = 0;
-  const newBot = () => {
-    bot = document.createElement('div');
-    bot.className = 'msg bot';
-    bot.innerHTML = '<span class="spark sm spin"></span><div class="md caret"><span class="shimmer">正在想…</span></div>';
-    body.appendChild(bot);
-    txt = '';
-  };
-  newBot();
-  const scroll = () => { if (body.scrollHeight - body.scrollTop - body.clientHeight < 160) body.scrollTop = body.scrollHeight; };
-  const paint = () => { pending = false; cancelAnimationFrame(raf); if (!bot) return; $('.md', bot).innerHTML = md(txt) || '<span class="shimmer">正在想…</span>'; scroll(); };
-  // 一段回复写完：最后画一次，再排公式、换题卡；之前排队的重绘一并取消
-  const finish = () => { if (!bot) return; paint(); $('.md', bot).classList.remove('caret'); $('.spark', bot).classList.remove('spin'); typeset(bot); hydrateQrefs(bot); };
-  S.ai.streaming = true; $('#ai-send').disabled = true;
-  scroll();
-  try {
-    const r = await fetch(`/api/chats/${S.ai.cid}/send`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, images: imgs, page: pageCtx(), thinking: S.ai.thinking }) });
-    if (!r.ok) { let j = {}; try { j = await r.json(); } catch (e) { /* */ } throw new Error(j.error || '发送失败'); }
-    const reader = r.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '';
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let i;
-      while ((i = buf.indexOf('\n\n')) >= 0) {
-        const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
-        if (!chunk.startsWith('data:')) continue;
-        let ev; try { ev = JSON.parse(chunk.slice(5)); } catch (e) { continue; }
-        if (ev.type === 'delta') {
-          if (!bot) newBot();
-          txt += ev.text; if (!pending) { pending = true; raf = requestAnimationFrame(paint); }
-        } else if (ev.type === 'think') {
-          if (!think) { think = document.createElement('details'); think.className = 'thinking'; think.innerHTML = `<summary>${ic('brain', '').replace('<svg', '<svg width="14" height="14"')}<span class="shimmer">深度思考中</span></summary><div class="tx"></div>`; body.insertBefore(think, bot); }
-          thinkTxt += ev.text; $('.tx', think).textContent = thinkTxt; scroll();
-        } else if (ev.type === 'step') {
-          if (bot && !txt) { bot.remove(); bot = null; }
-          else if (bot && txt) { finish(); bot = null; }
-          if (!steps || steps.nextSibling) { steps = document.createElement('div'); steps.className = 'steps'; body.appendChild(steps); }
-          if (ev.state === 'run') steps.insertAdjacentHTML('beforeend', stepHTML(ev.label, 'run', ''));
-          else { const last = [...steps.querySelectorAll('.step.run')].pop(); const h = stepHTML(ev.label, ev.state, ev.summary); if (last) last.outerHTML = h; else steps.insertAdjacentHTML('beforeend', h); }
-          scroll();
-        } else if (ev.type === 'refresh') needRefresh = true;
-        else if (ev.type === 'site') { await loadMeta(); reloadCustomCss(); toast('网站外观已更新'); }
-        else if (ev.type === 'navigate') { if (window.innerWidth <= 860) aiClose(); go(ev.route); }
-        else if (ev.type === 'paper') toast(`卷子做好了：<a href="/papers/${encodeURIComponent(ev.file)}" target="_blank">打开 PDF</a>`, 6000);
-        else if (ev.type === 'error') { if (!bot) newBot(); bot.classList.add('err'); txt += (txt ? '\n\n' : '') + '⚠︎ ' + ev.text; paint(); }
-      }
-    }
-  } catch (e) {
-    if (!bot) newBot();
-    bot.classList.add('err'); txt += (txt ? '\n\n' : '') + '⚠︎ ' + (e.message || '连接中断'); paint();
-  } finally {
-    S.ai.streaming = false; $('#ai-send').disabled = false;
-    if (think) $('summary span', think).textContent = '思考过程';
-    if (bot) { if (!txt) { cancelAnimationFrame(raf); bot.remove(); } else finish(); }
-    scroll();
-    if (needRefresh) { await softMeta(); if (!['bank'].includes(S.route)) route(true); }
-  }
-}
-async function aiHistory() {
-  const el = $('#ai');
-  const old = $('.ai-hist', el);
-  if (old) { old.remove(); return; }
-  const r = await api('/api/chats');
-  const box = document.createElement('div');
-  box.className = 'ai-hist';
-  box.innerHTML = `<div class="small muted" style="padding:6px 10px">历史对话（所有设备共用）</div>${r.chats.map(c => `<div class="it"><span class="nm" data-act="ai-pick" data-v="${c.id}">${esc(c.title)}</span><span class="tm">${esc(c.updated.slice(5, 16).replace('T', ' '))}</span><button class="icon-btn" data-act="ai-del" data-v="${c.id}" title="删除">${ic('trash')}</button></div>`).join('') || '<div class="empty">还没有对话。</div>'}`;
-  el.appendChild(box);
-}
-
 // ---------- 事件 ----------
 async function softMeta() { try { await loadMeta(); } catch (e) { /* 忽略 */ } }
 document.addEventListener('click', async e => {
@@ -1543,8 +1333,7 @@ document.addEventListener('click', async e => {
       case 'q-star': return toggleStar(card, $('[data-act=q-star]', card));
       case 'q-bask': return toggleBasket(card, $('[data-act=q-bask]', card));
       case 'qref-bask': return toggleBasket(card, a);
-      case 'q-ai': return aiAsk(`我在看这道题 [[Q:${card.dataset.q}]]，先别告诉我答案，给我一点思路提示。`);
-      case 'q-edit': return editModal(await getQ(card.dataset.q, true));
+      case 'q-edit': return projectGuide(card.dataset.q);
       case 'rec-res': {
         const pop = a.closest('.rec-pop');
         $$('.rec-btns button', pop).forEach(b => b.classList.toggle('on', b === a));
@@ -1560,12 +1349,10 @@ document.addEventListener('click', async e => {
       case 'bank-sort': if (v === 'random') store.set('tiku-seed', Math.random().toString(36).slice(2, 8)); return setBank({ sort: v });
       case 'bank-more': return loadBank();
       case 'bank-addall': { const ids = S.bank.items.map(x => x.id); if (!ids.length) return; const r = await api('/api/basket', { method: 'POST', body: { op: 'add', ids } }); S.meta.basket = r.ids; renderNav(); toast(`已加入 ${ids.length} 题，练习篮共 ${r.ids.length} 题 <a href="#/basket">去组卷</a>`); $$('[data-act=q-bask]').forEach(b => { b.classList.add('on'); b.innerHTML = ic('check'); }); return; }
-      case 'add-q': return addQModal();
+      case 'project-guide': return projectGuide();
       case 'rec-mode': store.set('tiku-mode', v); $$('#rec-mode button').forEach(b => b.classList.toggle('on', b === a)); return loadRec();
       case 'rec-more': recSeed = Math.random().toString(36).slice(2, 8); store.set('tiku-rec-seed', recSeed); return loadRec();
       case 'rec-all': { const ids = ($('#rec').dataset.ids || '').split(',').filter(Boolean); if (!ids.length) return; const r = await api('/api/basket', { method: 'POST', body: { op: 'add', ids } }); S.meta.basket = r.ids; renderNav(); toast(`已加入练习篮（共 ${r.ids.length} 题） <a href="#/basket">去组卷</a>`); return; }
-      case 'home-ask': { const t = $('#home-ask').value.trim(); if (t) { $('#home-ask').value = ''; aiAsk(t); } else aiOpen(); return; }
-      case 'ask': return aiAsk(v);
       case 'card': return cardModal(v);
       case 'subj': return setSubject(v);
       case 'guide-more': { const g = a.closest('.guide'); g.classList.toggle('open'); a.textContent = g.classList.contains('open') ? '收起' : '展开全文'; return; }
@@ -1575,7 +1362,6 @@ document.addEventListener('click', async e => {
       case 'map-ch': { if (S.params.edit !== '1' && $('#mstage')) return mapFocus(v); const c = S.meta.tree.find(x => x.id === v); const all = c.kps.every(k => k.learned); return mapToggle([v], !all); }
       case 'map-ch-learn': { const c = S.meta.tree.find(x => x.id === v); return mapToggle([v], !c.kps.every(k => k.learned)); }
       case 'map-ch-bank': return go(`#/bank?kp=${v}&hide_done=1`);
-      case 'map-ch-ai': { const c = S.meta.tree.find(x => x.id === v); return aiAsk(`帮我梳理${S.subject}「${c.name}」（${v}）这一章：知识结构、${S.subject === '物理' ? '必会模型' : '答题模板'}和常见坑，再结合我的掌握情况挑 5 道题给我练。`); }
       case 'map-book': return mapBook(v);
       case 'map-center': return mapUnfocus();
       case 'map-unfocus': return mapUnfocus();
@@ -1604,21 +1390,11 @@ document.addEventListener('click', async e => {
       case 'site-save': {
         const g = n => $(`[name=${n}]`).value;
         await api('/api/site', { method: 'POST', body: { title: g('title'), student: g('student'), motto: g('motto'), accent: g('accent'), announcement: g('announcement'), custom_css: g('custom_css') } });
-        await loadMeta(); reloadCustomCss(); henjiBadge(); toast('已保存到这台设备，点「交给豆包」写进题库'); return;
+        await loadMeta(); reloadCustomCss(); henjiBadge(); toast('已保存到这台设备，请点「交给豆包」复制并发回项目'); return;
       }
       case 'theme': { store.set('tiku-theme', v); themeSync(); return route(true); }
       case 'theme-toggle': return themeToggle();
       case 'map-theme': return themeToggle();
-      case 'cfg-model': { await api('/api/config', { method: 'POST', body: { model: $('#cfg-model').value } }); toast('模型已切换'); return loadMeta(); }
-      case 'cfg-pin': if (await window.__henjiConfirm('换一个访问码？已登录的手机、平板要重新输入。')) { await api('/api/config', { method: 'POST', body: { new_pin: true } }); route(true); } return;
-      case 'ai-open': return S.ai.open ? aiClose() : aiOpen();
-      case 'ai-close': return aiClose();
-      case 'ai-send': return aiSend();
-      case 'ai-new': S.ai.cid = null; store.set('tiku-ai-cid', null); $('#ai-body').innerHTML = aiHello(); $('.ai-hist') && $('.ai-hist').remove(); return $('#ai-in').focus();
-      case 'ai-hist': return aiHistory();
-      case 'ai-pick': $('.ai-hist').remove(); return aiLoad(+v);
-      case 'ai-del': if (await window.__henjiConfirm('删除这段对话？')) { await api('/api/chats/' + v, { method: 'DELETE' }); if (+v === S.ai.cid) { S.ai.cid = null; store.set('tiku-ai-cid', null); $('#ai-body').innerHTML = aiHello(); } $('.ai-hist').remove(); aiHistory(); } return;
-      case 'ai-think': S.ai.thinking = !S.ai.thinking; store.set('tiku-think', S.ai.thinking); a.classList.toggle('on', S.ai.thinking); return;
     }
   } catch (err) { fail(err); }
 });
@@ -1629,8 +1405,7 @@ document.addEventListener('submit', e => {
   setBank({ q: $('#bank-q').value.trim() });
 });
 document.addEventListener('keydown', e => {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); S.ai.open ? aiClose() : aiOpen(); return; }
-  if (e.key === 'Escape') { if (popEl) return closePop(); if ($('.mstage.full')) return mapZoom('full'); if ($('#layer .modal-bg')) return closeModals(); if (S.ai.open && window.innerWidth <= 1360) return aiClose(); }
+  if (e.key === 'Escape') { if (popEl) return closePop(); if ($('.mstage.full')) return mapZoom('full'); if ($('#layer .modal-bg')) return closeModals(); }
   if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { const q = $('#bank-q'); if (q) { e.preventDefault(); q.focus(); } else { e.preventDefault(); go('#/bank'); setTimeout(() => $('#bank-q') && $('#bank-q').focus(), 300); } }
 });
 
@@ -1676,7 +1451,7 @@ setInterval(() => { const before = document.documentElement.dataset.eff; const t
 try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', themeSync); } catch (e) { /* 老浏览器 */ }
 themeSync();
 
-// ---------- 多设备同步：每 4 秒看一次数据版本 ----------
+// ---------- 预览内刷新：每 4 秒看一次数据版本 ----------
 async function poll() {
   if (document.visibilityState === 'visible') {
     try {
@@ -1686,7 +1461,7 @@ async function poll() {
       if (S.rev && r.rev !== S.rev) {
         S.rev = r.rev;
         const typing = /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '');
-        const busy = popEl || $('#layer .modal-bg') || $('.rec-pop') || $('.slot-ans .ans') || S.ai.streaming;
+        const busy = popEl || $('#layer .modal-bg') || $('.rec-pop') || $('.slot-ans .ans');
         await softMeta();
         if (!typing && !busy && !['bank', 'q', 'settings', 'quiz'].includes(S.route)) route(true);
       } else if (!S.rev) S.rev = r.rev;
@@ -1697,10 +1472,8 @@ async function poll() {
 
 // ---------- 启动 ----------
 (async function boot() {
-  try { await loadMeta(); } catch (e) { $('#main').innerHTML = `<div class="wrap"><div class="empty"><span class="hand">连不上服务器</span>${esc(e.message)}</div></div>`; return; }
-  aiShell();
+  try { await loadMeta(); } catch (e) { $('#main').innerHTML = `<div class="wrap"><div class="empty"><span class="hand">无法读取题库</span>${esc(e.message)}</div></div>`; return; }
   await route();
   retypesetWhenLoaded();
   setTimeout(poll, 4000);
-  if (store.get('tiku-ai-open', false) && window.innerWidth > 1360) aiOpen(false);
 })();

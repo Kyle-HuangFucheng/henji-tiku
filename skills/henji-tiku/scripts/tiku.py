@@ -534,6 +534,8 @@ def cmd_init(a):
         csv.writer(f).writerow(LOG_HEAD)
     with open(os.path.join(root, "说明.md"), "w", encoding="utf-8") as f:
         f.write(README_PROJECT)
+    if a.no_starter:
+        cfg["导入第一版题库"] = False
     lines = [s + "：" + add_subject(root, cfg, s, not a.no_starter) for s in subjects]
     with open(os.path.join(root, "tiku.json"), "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
@@ -543,8 +545,9 @@ def cmd_init(a):
 
 def cmd_add(a):
     prj = Project(find_root(a.dir))
+    starter = prj.cfg.get("导入第一版题库", True) if a.starter is None else a.starter
     for s in [x.strip() for x in re.split(r"[,，、\s]+", a.subjects) if x.strip()]:
-        print(s + "：" + add_subject(prj.root, prj.cfg, s, not a.no_starter))
+        print(s + "：" + add_subject(prj.root, prj.cfg, s, starter))
     prj.save_cfg()
 
 
@@ -568,6 +571,10 @@ def cmd_packs(a):
 README_PROJECT = """# 我的题库
 
 这个文件夹是你的个人题库，由「痕迹重构」技能维护。所有东西都是普通文件，可以直接打开看、手动改。
+
+在豆包工作里，回到建库的同一个项目，发一页作业并说「整理进题库，保留批改痕迹，告诉我题号并重新生成平台」。打开最新的 `输出/痕迹重构平台.html` 核对题目。想改功能也在这个项目里说，比如「首页加一个错题重练入口」。
+
+关闭预览前点「交给豆包」，把内容粘回项目对话并发送，等豆包导入后核对记录。手写和照片要单独发。
 
 | 位置 | 放什么 |
 |---|---|
@@ -1125,7 +1132,7 @@ def cmd_theme(a):
 
 # ---------------------------------------------------------------- 痕迹重构平台（满血版网站前端，单文件）
 PLATFORM_SITE = {"title": "痕迹重构", "student": "同学", "motto": "少做无用题，只做该做的题。", "accent": "#D97757", "custom_css": "",
-                 "announcement": "这是你自己的题库平台。做完题点左下角（手机在右上角）**交给豆包**，把作答发给豆包记账；加题、改题、讲题、换样式都跟豆包说。"}
+                 "announcement": "关闭预览前，点 **交给豆包** 复制记录，回到建库的项目粘贴发送。打开豆包重新生成的文件，就能看到更新后的题库。"}
 PLATFORM_KEYS = tuple(PLATFORM_SITE)
 
 
@@ -1257,7 +1264,7 @@ def cmd_platform(a):
     print("已生成：{}（{} 科 {} 题，{} 条作答记录{}）".format(path, len(data["subjects"]), n, len(data["attempts"]),
                                                        "，图片已内嵌" if a.embed else ""))
     print("这是满血版痕迹重构平台：今日推题、题库筛选、知识图谱、练习篮出卷、在线答题、学习记录。用浏览器打开（豆包云电脑里会在右侧预览）。")
-    print("新作答存在打开它的那台设备的浏览器里；做完点「交给豆包」复制文字发给 AI，用 import-log 记进题库，再重新运行 platform。")
+    print("作答不会自动回到项目。关闭预览前点「交给豆包」复制记录，粘回同一项目发送。用 import-log 导入，再重新生成平台（云电脑用 platform --embed）。")
     if not a.embed and any(q["figures"] for q in data["questions"]):
         print("提示：有题图。要发到手机或别的设备，用 --embed 把图片打包进去。")
 
@@ -1320,8 +1327,10 @@ def main(argv=None):
 
     s = sp.add_parser("add", help="给题库加学科（复制知识点树和第一版题库）")
     s.add_argument("subjects", help="学科，逗号分隔")
-    s.add_argument("--no-starter", action="store_true", help="不导入第一版题库")
-    s.set_defaults(fn=cmd_add)
+    mode = s.add_mutually_exclusive_group()
+    mode.add_argument("--no-starter", dest="starter", action="store_false", help="这次只加知识点树")
+    mode.add_argument("--starter", dest="starter", action="store_true", help="这次也导入第一版题库")
+    s.set_defaults(fn=cmd_add, starter=None)
 
     s = sp.add_parser("packs", help="看技能自带哪些学科的知识点树和第一版题库")
     s.add_argument("--grade", default="", help="年级，如 高一、初二")

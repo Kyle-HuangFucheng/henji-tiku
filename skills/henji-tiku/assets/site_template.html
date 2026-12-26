@@ -67,10 +67,10 @@ dialog textarea{width:100%;height:220px;font:13px/1.5 ui-monospace,Menlo,monospa
   <div class="tabs" id="tabs"></div>
 </div></header>
 <main class="wrap" id="main"></main>
-<div class="foot">痕迹重构 · 个人题库。作答先存在这台设备的浏览器里，点“导出作答”发给 AI 才会记进掌握度。</div>
+<div class="foot">痕迹重构 · 关闭前请导出作答，回到豆包工作原项目粘贴发送。加题时把作业照片发到同一项目，告诉豆包「整理进题库，更新刷题网页」。</div>
 <dialog id="dlg">
   <h3 style="margin:4px 0 8px">导出作答</h3>
-  <p style="margin:0 0 8px;font-size:14px;color:var(--mute)">复制下面的文字，发给豆包/Claude 并说“记录这些作答”。记好后点“清空已导出”。</p>
+  <p style="margin:0 0 8px;font-size:14px;color:var(--mute)">复制下面的文字，发回建库时的豆包项目或 Claude 对话，并说“记录这些作答”。核对后再点“清空已导出”。</p>
   <textarea id="logText" readonly></textarea>
   <div class="acts"><button class="btn primary" id="copyBtn">复制</button><button class="btn" id="clearBtn">清空已导出</button><span class="spacer"></span><button class="btn" id="closeBtn">关闭</button></div>
 </dialog>
@@ -83,8 +83,19 @@ let state = {subj: D.subjects.find(s => D.questions.some(q => q.s === s)) || D.s
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const txt = s => esc(s).replace(/\n/g, "<br>");
-function getLog(){ try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch(e){ return []; } }
-function setLog(l){ localStorage.setItem(KEY, JSON.stringify(l)); badge(); }
+let previewLog = null;
+function getLog(){
+  if (previewLog !== null) return previewLog;
+  try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch(e){ return []; }
+}
+function setLog(l){
+  try { localStorage.setItem(KEY, JSON.stringify(l)); previewLog = null; }
+  catch(e){
+    previewLog = l;
+    $(".foot").textContent = "此预览无法保存记录。关闭前请点「导出作答」，把文字发回原项目。";
+  }
+  badge();
+}
 function badge(){ const n = getLog().length; const b = $("#cnt"); b.textContent = n; b.hidden = !n; }
 function lastResult(id){ const l = getLog().filter(x => x.id === id); return l.length ? l[l.length-1].r : (byId[id] && byId[id].last) || ""; }
 function now(){ const d = new Date(), p = n => String(n).padStart(2,"0"); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; }
@@ -217,9 +228,20 @@ document.addEventListener("change", ev => {
 $("#exportBtn").onclick = () => {
   const l = getLog();
   $("#logText").value = l.length ? l.map(x => ["作答", x.t, x.id, x.r, x.e || "", ""].join("|")).join("\n") : "还没有新的作答。";
+  $("#copyBtn").hidden = $("#clearBtn").hidden = !l.length;
   $("#dlg").showModal();
 };
-$("#copyBtn").onclick = () => { const ta = $("#logText"); ta.select(); (navigator.clipboard ? navigator.clipboard.writeText(ta.value) : Promise.reject()).catch(() => document.execCommand("copy")); $("#copyBtn").textContent = "已复制"; setTimeout(() => $("#copyBtn").textContent = "复制", 1500); };
+$("#copyBtn").onclick = async () => {
+  const ta = $("#logText");
+  let ok = false;
+  try { await navigator.clipboard.writeText(ta.value); ok = true; }
+  catch (e) {
+    ta.focus(); ta.select();
+    try { ok = document.execCommand("copy"); } catch (ignored) {}
+  }
+  $("#copyBtn").textContent = ok ? "已复制" : "请手动复制选中的文字";
+  setTimeout(() => $("#copyBtn").textContent = "复制", 2500);
+};
 $("#clearBtn").onclick = () => { if (confirm("确认 AI 已经记好了？清空后这台设备上的这些作答就没了。")){ setLog([]); $("#dlg").close(); main(); } };
 $("#closeBtn").onclick = () => $("#dlg").close();
 badge(); main(); loadKatex();
